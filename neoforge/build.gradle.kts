@@ -2,6 +2,8 @@ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import net.neoforged.moddevgradle.internal.RunGameTask
 import org.spongepowered.gradle.impl.AWToAT
 import org.spongepowered.gradle.impl.DigestUtil
+import org.spongepowered.gradle.impl.test.ResetWorkingDirectory
+import org.spongepowered.gradle.impl.test.TestForwarding
 
 buildscript {
     repositories {
@@ -410,12 +412,7 @@ tasks {
         jvmArgs("-Djunit.jupiter.extensions.autodetection.enabled=true")
         workingDir = layout.buildDirectory.dir("test-run").get().asFile
 
-        doFirst {
-            // reset test directory
-            workingDir.deleteRecursively()
-            workingDir.mkdirs()
-            workingDir.resolve("eula.txt").writeText("eula=true")
-        }
+        doFirst(ResetWorkingDirectory())
 
         dependsOn(prepareServerRun)
 
@@ -432,6 +429,8 @@ tasks {
         sourceSets(appLaunch, mixins, main)
     }
 }
+
+TestForwarding.registerForwardTask(project, tasks.test, "testNeo", commonTest.get())
 
 // The gametests through JUnit, booted like the gameTestServer run; runGameTestServer still works as before
 spongeImpl.gameTests {
