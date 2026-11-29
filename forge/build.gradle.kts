@@ -2,7 +2,9 @@ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import net.minecraftforge.gradle.common.util.RunConfig
 import org.gradle.internal.DefaultTaskExecutionRequest
 import org.spongepowered.gradle.impl.AWToAT
-import org.spongepowered.gradle.impl.IdeHelper
+import org.spongepowered.gradle.impl.helper.IdeHelper
+import org.spongepowered.gradle.impl.test.ResetWorkingDirectory
+import org.spongepowered.gradle.impl.test.TestForwarding
 
 buildscript {
     repositories {
@@ -439,12 +441,7 @@ tasks {
         jvmArgs("-Djunit.jupiter.extensions.autodetection.enabled=true")
         workingDir = layout.buildDirectory.dir("test-run").get().asFile
 
-        doFirst {
-            // reset test directory
-            workingDir.deleteRecursively()
-            workingDir.mkdirs()
-            workingDir.resolve("eula.txt").writeText("eula=true")
-        }
+        doFirst(ResetWorkingDirectory())
 
         extensions.configure(JacocoTaskExtension::class) {
             excludeClassLoaders = listOf("cpw.mods.modlauncher.TransformingClassLoader")
@@ -459,6 +456,8 @@ tasks {
         sourceSets(appLaunch, lang, mixins, main)
     }
 }
+
+TestForwarding.registerForwardTask(project, tasks.test, "testForge", commonTest.get())
 
 // The gametests through JUnit, booted like the gameTestServer run; runGameTestServer still works as before
 spongeImpl.gameTests {
