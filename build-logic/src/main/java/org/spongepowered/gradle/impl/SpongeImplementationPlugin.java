@@ -28,6 +28,7 @@ import org.gradle.api.NamedDomainObjectContainer;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.tasks.TaskProvider;
+import org.spongepowered.gradle.impl.test.GameTests;
 
 import java.util.Optional;
 
