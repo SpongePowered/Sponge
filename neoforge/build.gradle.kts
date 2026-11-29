@@ -2,7 +2,7 @@ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import net.neoforged.moddevgradle.internal.RunGameTask
 import net.neoforged.nfrtgradle.NeoFormRuntimeTask
 import org.spongepowered.gradle.impl.AWToAT
-import org.spongepowered.gradle.impl.DigestUtil
+import org.spongepowered.gradle.impl.util.DigestUtil
 import org.spongepowered.gradle.impl.test.ResetWorkingDirectory
 import org.spongepowered.gradle.impl.test.TestForwarding
 

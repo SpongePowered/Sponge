@@ -42,7 +42,7 @@ import org.gradle.process.CommandLineArgumentProvider;
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension;
 import org.gradle.testing.jacoco.tasks.JacocoReport;
 import org.spongepowered.gradle.impl.SpongeImplementationExtension;
-import org.spongepowered.gradle.impl.helper.DeleteFileVisitor;
+import org.spongepowered.gradle.impl.util.DeleteFileVisitor;
 
 import javax.annotation.Nullable;
 

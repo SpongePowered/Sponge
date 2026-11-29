@@ -28,6 +28,9 @@ import org.gradle.api.NamedDomainObjectContainer;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.tasks.TaskProvider;
+import org.spongepowered.gradle.impl.ide.GenerateIntelliJRuns;
+import org.spongepowered.gradle.impl.ide.IdeaIntegration;
+import org.spongepowered.gradle.impl.ide.IntelliJRun;
 import org.spongepowered.gradle.impl.test.GameTests;
 
 import java.util.Optional;

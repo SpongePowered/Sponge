@@ -1,5 +1,5 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
-import org.spongepowered.gradle.impl.IdeaIntegration
+import org.spongepowered.gradle.impl.ide.IdeaIntegration
 import org.spongepowered.gradle.impl.test.ResetWorkingDirectory
 import org.spongepowered.gradle.impl.test.TestForwarding
 

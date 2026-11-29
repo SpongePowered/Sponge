@@ -27,7 +27,7 @@ package org.spongepowered.gradle.impl.test;
 import org.gradle.api.Action;
 import org.gradle.api.Task;
 import org.gradle.api.tasks.testing.Test;
-import org.spongepowered.gradle.impl.helper.DeleteFileVisitor;
+import org.spongepowered.gradle.impl.util.DeleteFileVisitor;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
