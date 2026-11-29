@@ -35,6 +35,8 @@ import org.gradle.api.artifacts.component.ModuleComponentIdentifier;
 import org.gradle.api.artifacts.dsl.DependencyHandler;
 import org.gradle.api.logging.Logger;
 import org.gradle.api.tasks.SourceSet;
+import org.spongepowered.gradle.impl.test.GameTestSettings;
+import org.spongepowered.gradle.impl.test.GameTests;
 
 import javax.annotation.Nullable;
 import javax.inject.Inject;

@@ -1,5 +1,5 @@
 import org.gradle.internal.DefaultTaskExecutionRequest
-import org.spongepowered.gradle.impl.IdeHelper
+import org.spongepowered.gradle.impl.helper.IdeHelper
 
 plugins {
     id("org.spongepowered.gradle.vanilla")
