@@ -22,15 +22,13 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-package org.spongepowered.gradle.impl;
+package org.spongepowered.gradle.impl.test;
 
 import org.gradle.api.Action;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.api.artifacts.ConfigurationContainer;
-import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter;
 import org.gradle.api.plugins.JavaPlugin;
-import org.gradle.api.specs.Spec;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
@@ -43,27 +41,26 @@ import org.gradle.plugins.ide.idea.model.IdeaModule;
 import org.gradle.process.CommandLineArgumentProvider;
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension;
 import org.gradle.testing.jacoco.tasks.JacocoReport;
+import org.spongepowered.gradle.impl.SpongeImplementationExtension;
+import org.spongepowered.gradle.impl.helper.DeleteFileVisitor;
+
 import javax.annotation.Nullable;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * Minecraft gametests, run through JUnit so they report and cover like the platforms' unit tests. The common
  * gametests live in the root project; each platform adds its own and runs both from a {@code gameTest} task.
  */
-final class GameTests {
+public final class GameTests {
 
     static final String SOURCE_SET = "gametest";
     private static final String TASK = "gameTest";
@@ -73,7 +70,7 @@ final class GameTests {
     }
 
     // Gametests run through JUnit, so IntelliJ shows them as test sources
-    static void markTestSources(final Project project) {
+    public static void markTestSources(final Project project) {
         project.getPlugins().withType(JavaPlugin.class, java -> GameTests.sourceSets(project)
             .matching(set -> GameTests.SOURCE_SET.equals(set.getName()))
             .all(set -> {
@@ -85,7 +82,7 @@ final class GameTests {
     }
 
     /** A platform's own gametests and gametest mixins; the common gametests come along through the parent's */
-    static SourceSet sourceSet(final Project project, final SpongeImplementationExtension impl) {
+    public static SourceSet sourceSet(final Project project, final SpongeImplementationExtension impl) {
         final SourceSetContainer sets = GameTests.sourceSets(project);
         final SourceSetContainer common = GameTests.sourceSets(GameTests.parent(project));
         final ConfigurationContainer configurations = project.getConfigurations();
@@ -110,7 +107,7 @@ final class GameTests {
     }
 
     /** Where Sponge's own gametests are, the common and this platform's gametest classes, for the gametest engine */
-    static String rootsArgument(final Project project) {
+    public static String rootsArgument(final Project project) {
         final SourceSet gametest = GameTests.sourceSets(project).getByName(GameTests.SOURCE_SET);
         final SourceSet common = GameTests.sourceSets(GameTests.parent(project)).getByName(GameTests.SOURCE_SET);
         return "-Dsponge.gametest.roots=" + common.getOutput().getClassesDirs().plus(gametest.getOutput().getClassesDirs()).getFiles().stream()
@@ -118,7 +115,7 @@ final class GameTests {
             .collect(Collectors.joining("&"));
     }
 
-    static void register(final Project project, final Action<? super GameTestSettings> configure) {
+    public static void register(final Project project, final Action<? super GameTestSettings> configure) {
         final GameTestSettings settings = project.getObjects().newInstance(GameTestSettings.class);
         configure.execute(settings);
 
@@ -156,30 +153,7 @@ final class GameTests {
             report.mustRunAfter(project.getTasks().named(JavaPlugin.TEST_TASK_NAME), task);
         }));
 
-        GameTests.registerCommonTask(project, settings, common, task);
-    }
-
-    // IntelliJ runs a test through a Test task of the project that owns its sources, else with its own launcher,
-    // which can't boot the game. This one covers the common gametests for one platform, so IntelliJ asks which
-    // platform to run on, but runs nothing itself: it hands its test selection to the platform's gameTest.
-    private static void registerCommonTask(final Project project, final GameTestSettings settings, final SourceSet common,
-        final TaskProvider<Test> platform
-    ) {
-        final Project parent = GameTests.parent(project);
-        parent.getTasks().register(GameTests.TASK + settings.getPlatformName().get(), Test.class, forward -> {
-            forward.setGroup(LifecycleBasePlugin.VERIFICATION_GROUP);
-            forward.setDescription("Runs the selected common gametests on " + project.getName());
-            forward.setTestClassesDirs(common.getOutput().getClassesDirs());
-            forward.exclude("**/*");
-            forward.setClasspath(parent.files()); // runs nothing itself
-            forward.getFilter().setFailOnNoMatchingTests(false);
-            forward.dependsOn(platform);
-            platform.configure(test -> {
-                // The selection isn't an input of the platform task, so it must not be skipped as up to date for this one
-                test.getOutputs().upToDateWhen(new NotRunFor(forward));
-                test.doFirst(new CopySelection(forward));
-            });
-        });
+        TestForwarding.registerForwardTask(project, task, GameTests.TASK + settings.getPlatformName().get(), common);
     }
 
     private static SourceSetContainer sourceSets(final Project project) {
@@ -188,17 +162,6 @@ final class GameTests {
 
     private static Project parent(final Project project) {
         return Objects.requireNonNull(project.getParent(), () -> project + " has gametests but no common project above it");
-    }
-
-    private static void deleteRecursively(final File directory) {
-        if (!directory.exists()) {
-            return;
-        }
-        try (final Stream<Path> paths = Files.walk(directory.toPath())) {
-            paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
-        } catch (final IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 
     /** The platform's run arguments plus what the test boot and Sponge's JaCoCo instrumentation read */
@@ -225,56 +188,14 @@ final class GameTests {
         }
     }
 
-    // A fresh server directory each run, with the EULA accepted
-    private static final class ResetWorkingDirectory implements Action<Task> {
-        @Override
-        public void execute(final Task task) {
-            final File directory = ((Test) task).getWorkingDir();
-            GameTests.deleteRecursively(directory);
-            try {
-                Files.createDirectories(directory.toPath());
-                Files.writeString(directory.toPath().resolve("eula.txt"), "eula=true");
-            } catch (final IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        }
-    }
-
     private static final class DeleteHtmlReport implements Action<Task> {
         @Override
         public void execute(final Task task) {
-            GameTests.deleteRecursively(((JacocoReport) task).getReports().getHtml().getOutputLocation().get().getAsFile());
-        }
-    }
-
-    private static final class NotRunFor implements Spec<Task> {
-        private final Task forward;
-
-        NotRunFor(final Task forward) {
-            this.forward = forward;
-        }
-
-        @Override
-        public boolean isSatisfiedBy(final Task task) {
-            return !task.getProject().getGradle().getTaskGraph().hasTask(this.forward);
-        }
-    }
-
-    // Copied as the platform task starts, since IntelliJ selects tests through the tooling API's TestLauncher, which
-    // only sets the forwarding task's filter once the task graph is final. Gradle has no public way to hand it on.
-    private static final class CopySelection implements Action<Task> {
-        private final Test forward;
-
-        CopySelection(final Test forward) {
-            this.forward = forward;
-        }
-
-        @Override
-        public void execute(final Task task) {
-            final DefaultTestFilter from = (DefaultTestFilter) this.forward.getFilter();
-            final DefaultTestFilter to = (DefaultTestFilter) ((Test) task).getFilter();
-            to.setCommandLineIncludePatterns(from.getCommandLineIncludePatterns());
-            from.getIncludePatterns().forEach(to::includeTestsMatching);
+            try {
+                DeleteFileVisitor.apply(((JacocoReport) task).getReports().getHtml().getOutputLocation().get().getAsFile().toPath());
+            } catch (final IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
     }
 }
