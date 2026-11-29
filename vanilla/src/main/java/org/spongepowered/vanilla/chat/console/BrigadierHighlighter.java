@@ -65,12 +65,14 @@ public class BrigadierHighlighter<S> implements Highlighter {
     @Override
     public AttributedString highlight(final LineReader lineReader, final String buffer) {
         final SpongeCommandDispatcher dispatcher = this.dispatcherProvider.get();
-        if (dispatcher == null) {
+        final CommandSourceStack source = this.commandSourceProvider.get();
+        // The server can't give us a command source until it has started, so we don't highlight anything yet
+        if (dispatcher == null || source == null) {
             return new AttributedString(buffer);
         }
 
         try {
-            final ParseResults<CommandSourceStack> results = dispatcher.parse(buffer, this.commandSourceProvider.get(), true);
+            final ParseResults<CommandSourceStack> results = dispatcher.parse(buffer, source, true);
             final ImmutableStringReader reader = results.getReader();
             final AttributedStringBuilder builder = new AttributedStringBuilder();
 

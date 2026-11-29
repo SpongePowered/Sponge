@@ -69,7 +69,7 @@ public final class HideFlagsItemStackData {
         mutableItem
                     .create(Keys.HIDE_TOOLTIP)
                         .get(h -> h.getOrDefault(DataComponents.TOOLTIP_DISPLAY, TooltipDisplay.DEFAULT).hideTooltip())
-                        .set((h, v) -> h.update(DataComponents.TOOLTIP_DISPLAY, TooltipDisplay.DEFAULT, p -> new TooltipDisplay(v, p.hiddenComponents())))
+                        .set((h, v) -> h.update(DataComponents.TOOLTIP_DISPLAY, TooltipDisplay.DEFAULT, p -> new TooltipDisplay(p.splitLines(), v, p.hiddenComponents())))
         ;
 
 

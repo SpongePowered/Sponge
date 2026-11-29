@@ -65,8 +65,14 @@ final class BrigadierJLineCompleter<S> implements Completer {
             return;
         }
 
+        final CommandSourceStack source = this.commandSourceProvider.get();
+        // The server can't give us a command source until it has started, so there's nothing to complete yet
+        if (source == null) {
+            return;
+        }
+
         final String input = line.line();
-        final ParseResults<CommandSourceStack> parseResult = dispatcher.parse(input, this.commandSourceProvider.get(), true);
+        final ParseResults<CommandSourceStack> parseResult = dispatcher.parse(input, source, true);
         final CompletableFuture<Suggestions> suggestions = dispatcher.getCompletionSuggestions(
             parseResult,
             line.cursor()

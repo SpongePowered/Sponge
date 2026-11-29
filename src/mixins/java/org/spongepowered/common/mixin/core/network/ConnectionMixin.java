@@ -209,7 +209,7 @@ public abstract class ConnectionMixin extends SimpleChannelInboundHandler<Packet
         }
     }
 
-    @Inject(method = "handleDisconnection", at = @At("RETURN"))
+    @Inject(method = "handleDisconnection(Z)V", at = @At("RETURN"))
     private void impl$onDisconnected(final CallbackInfo ci) {
         if (!this.disconnectionHandled) {
             //Vanilla has race condition here where this might be called
@@ -241,7 +241,7 @@ public abstract class ConnectionMixin extends SimpleChannelInboundHandler<Packet
         "exceptionCaught",
         "channelRead0(Lio/netty/channel/ChannelHandlerContext;Lnet/minecraft/network/protocol/Packet;)V",
         "flushQueue",
-        "handleDisconnection" },
+        "handleDisconnection(Z)V" },
         at = @At(value = "INVOKE", target = "Lio/netty/channel/Channel;isOpen()Z"))
     private boolean impl$onIsOpen(final Channel instance) {
         //Use isConnected instead of isOpen because it might return true while isConnected is false

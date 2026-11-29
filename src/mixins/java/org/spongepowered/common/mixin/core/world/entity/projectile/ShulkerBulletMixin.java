@@ -52,7 +52,7 @@ public abstract class ShulkerBulletMixin extends ProjectileMixin {
     }
 
     @Inject(method = "hurtServer", cancellable = true, at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/world/entity/projectile/ShulkerBullet;playSound(Lnet/minecraft/sounds/SoundEvent;FF)V"))
+            target = "Lnet/minecraft/world/entity/projectile/ShulkerBullet;playSound(Lnet/minecraft/sounds/SoundEvent;)V"))
     private void attack$onHurt(final ServerLevel level, final DamageSource source, final float damage, final CallbackInfoReturnable<Boolean> cir) {
         if (SpongeDamageTracker.callDamageEvents((Entity) this, source, damage) == null) {
             cir.setReturnValue(true);

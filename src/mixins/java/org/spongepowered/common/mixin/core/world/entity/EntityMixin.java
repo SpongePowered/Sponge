@@ -749,7 +749,7 @@ public abstract class EntityMixin implements EntityBridge, PlatformEntityBridge,
     }
 
     @WrapOperation(
-            method = "applyEffectsFromBlocks(Ljava/util/List;)V",
+            method = "applyEffectsFromBlocks(Ljava/util/List;Z)V",
             at = @At(
                     value = "INVOKE",
                     target = "Lnet/minecraft/world/level/block/Block;stepOn(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/entity/Entity;)V"

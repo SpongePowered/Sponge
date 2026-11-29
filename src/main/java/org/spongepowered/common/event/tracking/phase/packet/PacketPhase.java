@@ -341,6 +341,9 @@ public final class PacketPhase {
             .put(ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK, PacketPhase.General.INTERACTION)
             .put(ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, PacketPhase.General.INTERACTION)
             .put(ServerboundPlayerActionPacket.Action.RELEASE_USE_ITEM, PacketPhase.General.INTERACTION)
+            .put(ServerboundPlayerActionPacket.Action.CANCEL_USE_ITEM, PacketPhase.General.INTERACTION)
+            // We can't use ATTACK_ENTITY here, it expects an attack packet to find the target and a stab doesn't have one.
+            .put(ServerboundPlayerActionPacket.Action.STAB, PacketPhase.General.INTERACTION)
             .put(ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND, PacketPhase.Inventory.SWAP_HAND_ITEMS)
             .build();
 
