@@ -54,6 +54,8 @@ public final class DeleteFileVisitor extends SimpleFileVisitor<Path> {
     }
 
     public static void apply(final Path directory) throws IOException {
-        Files.walkFileTree(directory, DeleteFileVisitor.INSTANCE);
+        if (Files.exists(directory)) {
+            Files.walkFileTree(directory, DeleteFileVisitor.INSTANCE);
+        }
     }
 }
