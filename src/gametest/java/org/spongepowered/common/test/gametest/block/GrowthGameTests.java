@@ -93,8 +93,11 @@ import java.util.function.Predicate;
  * <p>{@code sponge:growth/oak_sapling}: a 5x5 bedrock floor with dirt at (2,0,2) under a stage 0 oak sapling at
  * (2,1,2). {@code sponge:growth/oak_sapling_dispenser} adds a south-facing dispenser at (2,1,1), facing the sapling and
  * powered from (2,1,0). The tests have sky access so the tree has room.</p>
+ *
+ * <p>The tests run in {@link NoRandomTicks}. Otherwise a random tick from the server could grow the sapling between
+ * two uses. The test would see the growth but none of its events.</p>
  */
-@GameTestGroup("growth")
+@GameTestGroup(value = "growth", environment = NoRandomTicks.class)
 public final class GrowthGameTests {
 
     private static final BlockPos SAPLING = new BlockPos(2, 1, 2);
