@@ -50,7 +50,7 @@ public abstract class LargeFireballMixin extends AbstractHurtingProjectileMixin 
     @Shadow private int explosionPower;
     // @formatter:on
 
-    @Redirect(method = "onHit",
+    @Redirect(method = "explode(Lnet/minecraft/server/level/ServerLevel;)V",
         at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/level/Level;explode(Lnet/minecraft/world/entity/Entity;DDDFZLnet/minecraft/world/level/Level$ExplosionInteraction;)V"
         )

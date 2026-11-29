@@ -35,6 +35,7 @@ import net.minecraft.world.entity.animal.equine.Donkey;
 import net.minecraft.world.entity.animal.golem.SnowGolem;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.monster.cubemob.SulfurCube;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -561,6 +562,24 @@ public final class DispenserBehaviorGameTests {
                 helper.assertEntityNotPresent(EntityTypes.ITEM);
                 GameTestAssertions.assertTrue(helper, golem.hasPumpkin(), "The snow golem was sheared");
             });
+    }
+
+    // A sulfur cube that swallowed TNT can be sheared to get the TNT back, but not once it is primed
+    @GameTest(structure = DispenserBehaviorGameTests.AIR, maxTicks = 40)
+    void shearsOnPrimedSulfurCube(final GameTestHelper helper) {
+        final SulfurCube cube = helper.spawnWithNoFreeWill(EntityTypes.SULFUR_CUBE, DispenserBehaviorGameTests.FRONT);
+        GameTestAssertions.assertTrue(helper, cube.equipItem(new ItemStack(Items.TNT)), "The sulfur cube did not swallow the TNT");
+        // The cube only learns that its TNT can explode on its next tick, so we prime it after that.
+        helper.runAfterDelay(2, () -> {
+            GameTestAssertions.assertTrue(helper, cube.primeTime(false), "The sulfur cube was not primed");
+            DispenserBehaviorGameTests.dispense(helper, new ItemStack(Items.SHEARS), null, List.of(), slot -> {
+                GameTestAssertions.assertTrue(helper, slot.is(Items.SHEARS) && slot.getDamageValue() == 0, "The dispenser holds " + slot + ", not the unused shears");
+                GameTestAssertions.assertTrue(helper, cube.hasBodyItem(), "The TNT was sheared off the primed sulfur cube");
+                helper.assertEntityNotPresent(EntityTypes.ITEM);
+                // We remove the cube before its fuse runs out.
+                cube.discard();
+            });
+        });
     }
 
     // Brush, on an armadillo in front

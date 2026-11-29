@@ -75,7 +75,7 @@ public abstract class WitherSkullMixin extends AbstractHurtingProjectileMixin im
         this.impl$explosionRadius = explosionRadius == null ? Constants.Entity.WitherSkull.DEFAULT_EXPLOSION_RADIUS : explosionRadius;
     }
 
-    @Redirect(method = "onHit", at = @At(value = "INVOKE",
+    @Redirect(method = "explode()V", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/level/Level;explode(Lnet/minecraft/world/entity/Entity;DDDFZLnet/minecraft/world/level/Level$ExplosionInteraction;)V"))
     public void impl$onHitExplode(final net.minecraft.world.level.Level worldObj, final Entity self,
             final double x, final double y, final double z, final float explosionRadius, final boolean causesFire, final Level.ExplosionInteraction mode) {
