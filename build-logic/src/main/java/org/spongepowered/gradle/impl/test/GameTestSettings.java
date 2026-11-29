@@ -22,11 +22,12 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-package org.spongepowered.gradle.impl;
+package org.spongepowered.gradle.impl.test;
 
 import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
+import org.spongepowered.gradle.impl.SpongeImplementationExtension;
 
 import java.util.ArrayList;
 import java.util.Arrays;

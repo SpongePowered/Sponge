@@ -26,6 +26,7 @@ package org.spongepowered.gradle.impl;
 
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import org.spongepowered.gradle.impl.test.GameTests;
 
 /**
  * Set up the appropriate variants of a project (accessors, main, mixins, launch, applaunch)
