@@ -35,6 +35,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemCooldowns;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -65,6 +66,7 @@ import org.spongepowered.api.entity.Entity;
 import org.spongepowered.api.entity.EntityTypes;
 import org.spongepowered.api.entity.living.Agent;
 import org.spongepowered.api.entity.living.Living;
+import org.spongepowered.api.entity.living.player.CooldownTracker;
 import org.spongepowered.api.entity.living.player.Player;
 import org.spongepowered.api.entity.living.player.server.ServerPlayer;
 import org.spongepowered.api.event.Cause;
@@ -300,6 +302,7 @@ public final class SpongeCommonEventFactory {
     public static InteractItemEvent.Secondary.Pre callInteractItemEventSecondary(final net.minecraft.world.entity.player.Player player, final ItemStack stack, final InteractionHand hand) {
         try (final CauseStackManager.StackFrame frame = PhaseTracker.getInstance().pushCauseFrame()) {
             SpongeCommonEventFactory.applyCommonInteractContext(player, stack, hand, null, null, frame);
+            SpongeCommonEventFactory.applyItemCooldownContext(player, stack, frame);
             final var event = SpongeEventFactory.createInteractItemEventSecondaryPre(frame.currentCause(), ItemStackUtil.snapshotOf(stack));
             SpongeCommon.post(event);
             return event;
@@ -354,6 +357,7 @@ public final class SpongeCommonEventFactory {
     public static InteractBlockEvent.Secondary.Pre callInteractBlockEventSecondary(final net.minecraft.world.entity.player.Player player, final ItemStack heldItem, final Vector3d hitVec, final BlockSnapshot targetBlock, final Direction targetSide, final InteractionHand hand) {
         try (final CauseStackManager.StackFrame frame = PhaseTracker.getInstance().pushCauseFrame()) {
             SpongeCommonEventFactory.applyCommonInteractContext(player, heldItem, hand, targetBlock, null, frame);
+            SpongeCommonEventFactory.applyItemCooldownContext(player, heldItem, frame);
             final InteractBlockEvent.Secondary.Pre event = SpongeEventFactory.createInteractBlockEventSecondaryPre(frame.currentCause(),
                     Tristate.UNDEFINED, Tristate.UNDEFINED, Tristate.UNDEFINED, Tristate.UNDEFINED, targetBlock, hitVec,
                     targetSide);
@@ -383,6 +387,18 @@ public final class SpongeCommonEventFactory {
         }
         if (entity != null) {
             frame.addContext(EventContextKeys.ENTITY_HIT, (Entity) entity);
+        }
+    }
+
+    private static void applyItemCooldownContext(
+        final net.minecraft.world.entity.player.Player player,
+        final ItemStack stack,
+        final CauseStackManager.StackFrame frame
+    ) {
+        final var cooldowns = player.getCooldowns();
+        if (!stack.isEmpty() && cooldowns.isOnCooldown(stack)) {
+            ((CooldownTracker) cooldowns).cooldown(ItemStackUtil.fromNative(stack))
+                .ifPresent(remaining -> frame.addContext(EventContextKeys.ITEM_COOLDOWN, remaining));
         }
     }
 
