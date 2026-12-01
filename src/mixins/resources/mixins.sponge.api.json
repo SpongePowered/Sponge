@@ -386,7 +386,6 @@
     "minecraft.world.level.LevelReaderMixin_API",
     "minecraft.world.level.LevelWriterMixin_API",
     "minecraft.world.level.LightLayerMixin_API",
-    "minecraft.world.level.SignalGetterMixin_API",
     "minecraft.world.level.biome.AmbientAdditionsSettingsMixin_API",
     "minecraft.world.level.biome.AmbientMoodSettingsMixin_API",
     "minecraft.world.level.biome.AmbientParticleSettingsMixin_API",
@@ -536,7 +535,8 @@
     "minecraft.world.ticks.ScheduledTickMixin_API",
     "minecraft.world.ticks.TickPriorityMixin_API",
     "service.permission.SubjectMixin_API",
-    "world.LocatableBlockMixin_API"
+    "world.LocatableBlockMixin_API",
+    "world.volume.game.RegionMixin_API"
   ],
   "client": [
     "minecraft.client.MinecraftMixin_API",

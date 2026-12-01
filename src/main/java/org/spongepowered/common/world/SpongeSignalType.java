@@ -24,6 +24,8 @@
  */
 package org.spongepowered.common.world;
 
+import org.spongepowered.api.ResourceKey;
+import org.spongepowered.api.registry.RegistryTypes;
 import org.spongepowered.api.world.SignalType;
 
 public class SpongeSignalType implements SignalType {
@@ -35,6 +37,17 @@ public class SpongeSignalType implements SignalType {
     public static final SignalType COMPOSITE = new SpongeSignalType();
 
     public static final SignalType ANALOG = new SpongeSignalType();
+
+    /**
+     * Creates the exception for a signal type that we don't support, such as one a plugin made. A type like that has
+     * no registry key, so we name it by its string form instead.
+     */
+    public static IllegalArgumentException unsupported(final SignalType type) {
+        return new IllegalArgumentException(
+            "Unsupported signal type: "
+                + type.findKey(RegistryTypes.SIGNAL_TYPE).map(ResourceKey::asString).orElseGet(type::toString)
+        );
+    }
 
     private SpongeSignalType() {
     }
