@@ -260,7 +260,8 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
 
     /**
      * Logs the removal of a block entity before vanilla removes it from its chunk. A removal that a block change
-     * causes is absorbed by that change, and any other removal is logged as a transaction of its own.
+     * causes is absorbed by that change, and any other removal is logged as a transaction of its own. We leave a
+     * removal untracked while a mod captures or restores block changes, since those changes belong to the mod.
      */
     @WrapOperation(
         method = "removeBlockEntity",
@@ -274,7 +275,10 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
         final BlockPos pos,
         final Operation<Void> original
     ) {
-        if (!this.bridge$isFake() && PhaseTracker.SERVER.onSidedThread()) {
+        if (!this.bridge$isFake()
+            && PhaseTracker.SERVER.onSidedThread()
+            && !PlatformHooks.INSTANCE.getWorldHooks().isCapturingBlockSnapshots((Level) (Object) this)
+        ) {
             final PhaseContext<@NonNull ?> context = PhaseTracker.SERVER.getPhaseContext();
             final @Nullable BlockEntity blockEntity = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK);
             if (blockEntity != null && context.recordsBlockChanges()) {

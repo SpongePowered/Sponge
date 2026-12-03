@@ -25,6 +25,7 @@
 package org.spongepowered.forge.test.gametest.block;
 
 import com.google.common.collect.Lists;
+import io.leangen.geantyref.TypeToken;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -47,8 +48,13 @@ import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import org.spongepowered.api.Sponge;
 import org.spongepowered.api.block.transaction.BlockTransaction;
+import org.spongepowered.api.block.transaction.NotificationTicket;
+import org.spongepowered.api.block.transaction.ScheduleUpdateTicket;
 import org.spongepowered.api.event.EventListener;
+import org.spongepowered.api.event.Order;
 import org.spongepowered.api.event.block.ChangeBlockEvent;
+import org.spongepowered.api.event.block.NotifyNeighborBlockEvent;
+import org.spongepowered.api.event.block.ScheduleBlockUpdateEvent;
 import org.spongepowered.common.event.tracking.TrackingUtil;
 import org.spongepowered.common.event.tracking.phase.packet.PacketPhaseUtil;
 import org.spongepowered.common.test.gametest.BlockChangeTrace;
@@ -200,14 +206,16 @@ public final class SnapshotCaptureGameTests {
         });
     }
 
-    // A simulation, such as a tree grown to see its shape, captures its changes and restores them right away
+    // A simulation, such as a tree grown to see its shape, captures its changes and restores them right away. The
+    // change beside the center afterwards is logged as usual, which shows that the events of the test were thrown.
     @GameTest
     void modRestoreOfItsCaptureStaysUntracked(final GameTestHelper helper) {
         final ServerLevel level = helper.getLevel();
         final SpongeChanges changes = SpongeChanges.at(
             helper,
             SnapshotCaptureGameTests.CENTER,
-            SnapshotCaptureGameTests.ABOVE
+            SnapshotCaptureGameTests.ABOVE,
+            SnapshotCaptureGameTests.BESIDE
         );
 
         level.captureBlockSnapshots = true;
@@ -227,12 +235,88 @@ public final class SnapshotCaptureGameTests {
         } finally {
             level.restoringBlockSnapshots = false;
         }
+        helper.setBlock(SnapshotCaptureGameTests.BESIDE, Blocks.STONE);
 
         helper.assertValueEqual(captured.size(), 2, "number of captured snapshots");
         helper.succeedWhen(() -> {
             helper.assertBlockPresent(Blocks.AIR, SnapshotCaptureGameTests.CENTER);
             helper.assertBlockPresent(Blocks.AIR, SnapshotCaptureGameTests.ABOVE);
-            helper.assertTrue(changes.seen.isEmpty(), "Sponge logged the simulation: " + changes.seen);
+            helper.assertValueEqual(changes.transitions, List.of("air -> stone"), "changes Sponge logged");
+            changes.stop();
+        });
+    }
+
+    // A restore with neighbor updates, like Astral Sorcery's restore of the tree it simulates, notifies the blocks next
+    // to the restored ones and schedules their ticks. These still run, but Sponge does not log them, because the
+    // changes they follow never reach its events. The change after the restore is notified as usual, which shows that
+    // the events of the test were thrown.
+    @GameTest
+    void sideEffectsOfAModRestoreStayUntracked(final GameTestHelper helper) {
+        final ServerLevel level = helper.getLevel();
+        // Leaves schedule a tick when the block next to them changes
+        helper.setBlock(SnapshotCaptureGameTests.BESIDE, Blocks.OAK_LEAVES);
+        final SideEffects sideEffects = SideEffects.listen(helper);
+
+        level.captureBlockSnapshots = true;
+        try {
+            helper.setBlock(SnapshotCaptureGameTests.CENTER, Blocks.OAK_LOG);
+        } finally {
+            level.captureBlockSnapshots = false;
+        }
+        final List<BlockSnapshot> captured = new ArrayList<>(level.capturedBlockSnapshots);
+        level.capturedBlockSnapshots.clear();
+        level.restoringBlockSnapshots = true;
+        try {
+            captured.forEach(snapshot -> snapshot.restore(true, true));
+        } finally {
+            level.restoringBlockSnapshots = false;
+        }
+        helper.setBlock(SnapshotCaptureGameTests.ABOVE, Blocks.STONE);
+
+        helper.succeedWhen(() -> {
+            helper.assertBlockPresent(Blocks.AIR, SnapshotCaptureGameTests.CENTER);
+            helper.assertTrue(sideEffects.aboveNotified, "No notification from the change after the restore");
+            helper.assertValueEqual(sideEffects.ofRestore, List.of(), "side effects of the restore Sponge logged");
+            sideEffects.stop();
+        });
+    }
+
+    // A restore of a block with a block entity, like a chest that a mod places to test the spot, removes the block
+    // entity again. Sponge does not log the removal, because it would show the break of a chest that was never placed,
+    // and a plugin that cancelled it would put that chest into the world. The change beside the chest after the restore
+    // is logged as usual, which shows that the events of the test were thrown.
+    @GameTest
+    void blockEntityRemovedByAModRestoreStaysUntracked(final GameTestHelper helper) {
+        final ServerLevel level = helper.getLevel();
+        final SpongeChanges changes = SpongeChanges.at(
+            helper,
+            SnapshotCaptureGameTests.CENTER,
+            SnapshotCaptureGameTests.BESIDE
+        );
+
+        level.captureBlockSnapshots = true;
+        try {
+            helper.setBlock(SnapshotCaptureGameTests.CENTER, Blocks.CHEST);
+        } finally {
+            level.captureBlockSnapshots = false;
+        }
+        helper.assertTrue(
+            level.getBlockEntity(helper.absolutePos(SnapshotCaptureGameTests.CENTER)) != null,
+            "No block entity for the captured chest"
+        );
+        final List<BlockSnapshot> captured = new ArrayList<>(level.capturedBlockSnapshots);
+        level.capturedBlockSnapshots.clear();
+        level.restoringBlockSnapshots = true;
+        try {
+            captured.forEach(snapshot -> snapshot.restore(true, false));
+        } finally {
+            level.restoringBlockSnapshots = false;
+        }
+        helper.setBlock(SnapshotCaptureGameTests.BESIDE, Blocks.STONE);
+
+        helper.succeedWhen(() -> {
+            helper.assertBlockPresent(Blocks.AIR, SnapshotCaptureGameTests.CENTER);
+            helper.assertValueEqual(changes.transitions, List.of("air -> stone"), "changes Sponge logged");
             changes.stop();
         });
     }
@@ -437,6 +521,51 @@ public final class SnapshotCaptureGameTests {
 
         void stop() {
             Sponge.eventManager().unregisterListeners(this);
+        }
+    }
+
+    // The notifications from the center and the ticks of the block beside it that Sponge's events report, and whether
+    // the block above the center notified its neighbors
+    private static final class SideEffects {
+
+        private final List<String> ofRestore = new ArrayList<>();
+        private boolean aboveNotified;
+        private final EventListener<NotifyNeighborBlockEvent> notifications;
+        private final EventListener<ScheduleBlockUpdateEvent<?>> ticks;
+
+        private SideEffects(final Vector3i center, final Vector3i beside, final Vector3i above) {
+            this.notifications = event -> {
+                for (final NotificationTicket ticket : event.tickets()) {
+                    if (ticket.notifierPosition().equals(center)) {
+                        this.ofRestore.add("notification of " + ticket.targetPosition());
+                    } else if (ticket.notifierPosition().equals(above)) {
+                        this.aboveNotified = true;
+                    }
+                }
+            };
+            this.ticks = event -> {
+                for (final ScheduleUpdateTicket<?> ticket : event.tickets()) {
+                    if (ticket.block().blockPosition().equals(beside)) {
+                        this.ofRestore.add("tick of " + ticket.block().blockPosition());
+                    }
+                }
+            };
+        }
+
+        static SideEffects listen(final GameTestHelper helper) {
+            final SideEffects sideEffects = new SideEffects(
+                VecHelper.toVector3i(helper.absolutePos(SnapshotCaptureGameTests.CENTER)),
+                VecHelper.toVector3i(helper.absolutePos(SnapshotCaptureGameTests.BESIDE)),
+                VecHelper.toVector3i(helper.absolutePos(SnapshotCaptureGameTests.ABOVE))
+            );
+            SpongeGameTests.listen(NotifyNeighborBlockEvent.class, sideEffects.notifications);
+            SpongeGameTests.listen(new TypeToken<ScheduleBlockUpdateEvent<?>>() {}, Order.DEFAULT, sideEffects.ticks);
+            return sideEffects;
+        }
+
+        void stop() {
+            Sponge.eventManager().unregisterListeners(this.notifications);
+            Sponge.eventManager().unregisterListeners(this.ticks);
         }
     }
 
