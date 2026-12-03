@@ -75,6 +75,11 @@ abstract class GeneralGenerationPhaseState<G extends GenerationContext<G>> exten
     }
 
     @Override
+    public boolean recordsBlockChanges(final G context) {
+        return false;
+    }
+
+    @Override
     public void unwind(final G context) {
 
     }

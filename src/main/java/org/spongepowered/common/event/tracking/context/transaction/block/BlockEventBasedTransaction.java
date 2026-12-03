@@ -45,11 +45,14 @@ import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.type.TransactionTypes;
 import org.spongepowered.common.event.tracking.context.transaction.world.WorldBasedTransaction;
+import org.spongepowered.common.util.VecHelper;
 import org.spongepowered.math.vector.Vector3i;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 
 abstract class BlockEventBasedTransaction extends WorldBasedTransaction<ChangeBlockEvent.All> {
@@ -58,6 +61,8 @@ abstract class BlockEventBasedTransaction extends WorldBasedTransaction<ChangeBl
     final BlockState originalState;
 
     private @MonotonicNonNull Supplier<BlockTransaction> eventTransaction;
+    // Cancelled by a platform event before Sponge's own event is thrown, so it starts out invalid there
+    boolean vetoed;
 
     BlockEventBasedTransaction(final BlockPos affectedPosition, final BlockState originalState, final ResourceKey worldKey) {
         super(TransactionTypes.BLOCK.get(), worldKey);
@@ -78,10 +83,14 @@ abstract class BlockEventBasedTransaction extends WorldBasedTransaction<ChangeBl
         }
 
         final Map<Vector3i, BlockTransaction> eventTransactions = new HashMap<>();
+        final Set<Vector3i> vetoedPositions = new HashSet<>();
         for (final GameTransaction<@NonNull ?> transaction : transactions) {
             final BlockEventBasedTransaction blockTransaction = (BlockEventBasedTransaction) transaction;
             if (!blockTransaction.actualBlockTransaction()) {
                 continue;
+            }
+            if (blockTransaction.vetoed) {
+                vetoedPositions.add(VecHelper.toVector3i(blockTransaction.affectedPosition));
             }
             final SpongeBlockSnapshot original = blockTransaction.getOriginalSnapshot();
             final SpongeBlockSnapshot result = blockTransaction.getResultingSnapshot();
@@ -103,6 +112,8 @@ abstract class BlockEventBasedTransaction extends WorldBasedTransaction<ChangeBl
         if (eventTransactions.isEmpty()) {
             return Optional.empty();
         }
+        // Invalidated once merged, since merging a later change at the same position makes a new transaction
+        vetoedPositions.forEach(position -> eventTransactions.get(position).invalidate());
 
         return Optional.of(SpongeEventFactory.createChangeBlockEventAll(
             currentCause,
