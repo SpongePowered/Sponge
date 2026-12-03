@@ -148,7 +148,7 @@ public final class BlockChangeFrame {
             this.change = this.adoptable;
             return;
         }
-        this.change = ChangeBlock.log(
+        this.change = this.recording.getTransactor().logBlockChange(
             this.recording,
             level,
             this.pos,

@@ -39,8 +39,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
 import org.spongepowered.common.event.tracking.context.transaction.block.BlockChangeFrame;
-import org.spongepowered.common.event.tracking.context.transaction.effect.NotifyNeighborSideEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateConnectingBlocksEffect;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.util.Constants;
 
 /**
@@ -69,7 +68,7 @@ public abstract class LevelMixin_Vanilla_Tracker {
         final @Nullable BlockChangeFrame frame = frameRef.get();
         try (final @Nullable EffectTransactor ignored = frame == null
             ? null
-            : frame.resume(NotifyNeighborSideEffect.getInstance())) {
+            : frame.resume(ProcessingSideEffect.NOTIFY_NEIGHBOR)) {
             original.call(level, pos, block);
         }
     }
@@ -92,7 +91,7 @@ public abstract class LevelMixin_Vanilla_Tracker {
         final @Nullable BlockChangeFrame frame = frameRef.get();
         try (final @Nullable EffectTransactor ignored = frame == null
             ? null
-            : frame.resume(NotifyNeighborSideEffect.getInstance())) {
+            : frame.resume(ProcessingSideEffect.NOTIFY_NEIGHBOR)) {
             original.call(level, pos, block);
         }
     }
@@ -118,7 +117,7 @@ public abstract class LevelMixin_Vanilla_Tracker {
         final @Nullable BlockChangeFrame frame = frameRef.get();
         try (final @Nullable EffectTransactor ignored = frame == null
             ? null
-            : frame.resume(UpdateConnectingBlocksEffect.getInstance())) {
+            : frame.resume(ProcessingSideEffect.UPDATE_CONNECTING_BLOCKS)) {
             original.call(state, level, pos, flags, limit);
         }
     }
@@ -143,7 +142,7 @@ public abstract class LevelMixin_Vanilla_Tracker {
         final @Nullable BlockChangeFrame frame = frameRef.get();
         try (final @Nullable EffectTransactor ignored = frame == null
             ? null
-            : frame.resume(UpdateConnectingBlocksEffect.getInstance())) {
+            : frame.resume(ProcessingSideEffect.UPDATE_CONNECTING_BLOCKS)) {
             original.call(state, level, pos, flags, limit);
         }
     }

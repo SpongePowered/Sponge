@@ -52,13 +52,14 @@ import org.spongepowered.api.item.inventory.Slot;
 import org.spongepowered.api.item.inventory.crafting.CraftingInventory;
 import org.spongepowered.api.item.inventory.transaction.SlotTransaction;
 import org.spongepowered.api.scheduler.ScheduledUpdate;
-import org.spongepowered.api.world.BlockChangeFlag;
 import org.spongepowered.api.world.BlockChangeFlags;
+import org.spongepowered.api.world.server.ServerWorld;
 import org.spongepowered.common.SpongeCommon;
 import org.spongepowered.common.block.SpongeBlockSnapshot;
 import org.spongepowered.common.bridge.world.TrackedWorldBridge;
 import org.spongepowered.common.bridge.world.inventory.container.TrackedContainerBridge;
 import org.spongepowered.common.bridge.world.level.TrackableBlockEventDataBridge;
+import org.spongepowered.common.bridge.world.level.block.state.BlockStateBridge;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.TrackingUtil;
 import org.spongepowered.common.event.tracking.UnwindingPhaseContext;
@@ -69,11 +70,7 @@ import org.spongepowered.common.event.tracking.context.transaction.block.Prepare
 import org.spongepowered.common.event.tracking.context.transaction.block.RemoveBlockEntity;
 import org.spongepowered.common.event.tracking.context.transaction.block.ReplaceBlockEntity;
 import org.spongepowered.common.event.tracking.context.transaction.block.ScheduleUpdateTransaction;
-import org.spongepowered.common.event.tracking.context.transaction.effect.BlockAddedEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.EntityPerformingDropsEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.InventoryEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.NotifyNeighborSideEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.PrepareBlockDrops;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.ClickCreativeMenuTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.ClickMenuTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.CloseMenuTransaction;
@@ -130,14 +127,95 @@ interface TransactionSink {
 
     EffectTransactor pushEffect(final ResultingTransactionBySideEffect effect, final GameTransaction<?> parentTransaction);
 
-    default ChangeBlock logBlockChange(final SpongeBlockSnapshot originalBlockSnapshot, final BlockState newState,
-        final BlockChangeFlag flags
+    // The block as it was before a platform capture changed the position, taken for the change logged there, if any
+    @Nullable SpongeBlockSnapshot takeCaptureOriginal(ResourceKey world, BlockPos pos);
+
+    /**
+     * Logs a block change that has just been written into a chunk section. The snapshot keeps the replaced state and
+     * the block entity that was there before the write, with its data, since onRemove and the block entity updates
+     * that follow the write may change or remove it.
+     *
+     * <p>When a platform capture changed the block earlier in the context, such as a mod simulating a tree with
+     * Forge's block snapshots, the snapshot is the block as it was before the capture instead, so that cancelling
+     * the change restores the world before the capture rather than what the capture left there.</p>
+     *
+     * @param current The context to log the change in
+     * @param level The level that the block is in
+     * @param pos The position of the block
+     * @param oldState The state that the write replaced
+     * @param newState The state that the write put there
+     * @param flag The flags that the change was made with
+     * @param limit The recursion limit that the change was made with
+     * @param existing The block entity that was there before the write
+     * @return The logged change
+     */
+    default ChangeBlock logBlockChange(
+        final PhaseContext<@NonNull ?> current,
+        final ServerLevel level,
+        final BlockPos pos,
+        final BlockState oldState,
+        final BlockState newState,
+        final SpongeBlockChangeFlag flag,
+        final int limit,
+        final @Nullable BlockEntity existing
     ) {
-        final ChangeBlock changeBlock = new ChangeBlock(
-            originalBlockSnapshot, newState, (SpongeBlockChangeFlag) flags
-        );
-        this.logTransaction(changeBlock);
-        return changeBlock;
+        return this.logBlockChange(current, level, pos, oldState, newState, flag, limit, existing, false);
+    }
+
+    /**
+     * Logs a block change before its block is written, so that what happens first, such as the drops of a destroyed
+     * block, is logged as part of it. The nested Level#setBlock that makes the write adopts the change instead of
+     * logging another one, and a change that is never adopted is demoted.
+     *
+     * @return The logged change, waiting to be adopted
+     */
+    default ChangeBlock logPendingBlockChange(
+        final PhaseContext<@NonNull ?> current,
+        final ServerLevel level,
+        final BlockPos pos,
+        final BlockState oldState,
+        final BlockState newState,
+        final SpongeBlockChangeFlag flag,
+        final int limit,
+        final @Nullable BlockEntity existing
+    ) {
+        return this.logBlockChange(current, level, pos, oldState, newState, flag, limit, existing, true);
+    }
+
+    private ChangeBlock logBlockChange(
+        final PhaseContext<@NonNull ?> current,
+        final ServerLevel level,
+        final BlockPos pos,
+        final BlockState oldState,
+        final BlockState newState,
+        final SpongeBlockChangeFlag flag,
+        final int limit,
+        final @Nullable BlockEntity existing,
+        final boolean pending
+    ) {
+        @Nullable SpongeBlockSnapshot original = this.takeCaptureOriginal(((ServerWorld) level).key(), pos);
+        if (original == null) {
+            final WeakReference<ServerLevel> worldRef = new WeakReference<>(level);
+            original = TrackingUtil.createPooledSnapshot(
+                oldState,
+                pos,
+                flag,
+                limit,
+                existing,
+                () -> Objects.requireNonNull(worldRef.get(), "ServerWorld dereferenced"),
+                Optional::empty,
+                Optional::empty
+            );
+        }
+        original.blockChange = current.associateBlockChangeWithSnapshot(newState, original.nativeState());
+        final ChangeBlock change = new ChangeBlock(original, oldState, newState, flag, pending);
+        if (((BlockStateBridge) original.state()).bridge$hasTileEntity()
+            && (original.blockChange == BlockChange.BREAK || original.blockChange == BlockChange.MODIFY)
+        ) {
+            change.queuedRemoval = existing;
+        }
+        this.logTransaction(change);
+        return change;
     }
 
     @SuppressWarnings("ConstantConditions")
@@ -182,7 +260,7 @@ interface TransactionSink {
         final PrepareBlockDropsTransaction transaction = new PrepareBlockDropsTransaction(pos, state, original);
         final @Nullable EffectTransactor effect = this.logTransaction(transaction);
         if (effect == null) {
-            return this.pushEffect(new ResultingTransactionBySideEffect(PrepareBlockDrops.getInstance()));
+            return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.PREPARE_BLOCK_DROPS));
         }
         return effect;
     }
@@ -207,7 +285,10 @@ interface TransactionSink {
         final NeighborNotification notificationTransaction = new NeighborNotification(serverWorldSupplier, targetBlockState, immutableTarget, blockIn, immutableFrom, existingTile,
             this.latestChange(((org.spongepowered.api.world.server.ServerWorld) serverWorldSupplier.get()).key(), immutableFrom));
         this.logTransaction(notificationTransaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(NotifyNeighborSideEffect.getInstance()), notificationTransaction);
+        return this.pushEffect(
+            new ResultingTransactionBySideEffect(ProcessingSideEffect.NOTIFY_NEIGHBOR),
+            notificationTransaction
+        );
     }
 
     @SuppressWarnings("ConstantConditions")
@@ -227,7 +308,7 @@ interface TransactionSink {
     default WrapperTransaction logWrapper() {
         final var transaction = new WrapperTransaction<>();
         this.logTransaction(transaction);
-        this.pushEffect(new ResultingTransactionBySideEffect(BlockAddedEffect.getInstance()));
+        this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.BLOCK_ADDED));
         return transaction;
     }
 
@@ -253,7 +334,7 @@ interface TransactionSink {
         final EntityPerformingDropsTransaction transaction = new EntityPerformingDropsTransaction(entity);
         this.logTransaction(transaction);
         if (transaction.recorded()) {
-            return this.pushEffect(new ResultingTransactionBySideEffect(EntityPerformingDropsEffect.getInstance()));
+            return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.ENTITY_PERFORMING_DROPS));
         }
         return null;
     }
@@ -329,50 +410,50 @@ interface TransactionSink {
         final ClickMenuTransaction transaction = new ClickMenuTransaction(
             player, menu, slotNum, buttonNum, clickType, slot, ItemStackUtil.snapshotOf(player.containerMenu.getCarried()));
         this.logTransaction(transaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
     default EffectTransactor logPlayerInventoryChangeWithEffect(final Player player, final PlayerInventoryTransaction.EventCreator eventCreator) {
         final PlayerInventoryTransaction transaction = new PlayerInventoryTransaction(player, eventCreator);
         this.logTransaction(transaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
     default EffectTransactor logCreativeClickContainer(final int slotNum, final ItemStackSnapshot creativeStack, final Player player) {
         final ClickCreativeMenuTransaction transaction = new ClickCreativeMenuTransaction(player, slotNum, creativeStack);
         this.logTransaction(transaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
 
     default EffectTransactor logDropFromPlayerInventory(final ServerPlayer player, final boolean dropAll) {
         final DropFromPlayerInventoryTransaction transaction = new DropFromPlayerInventoryTransaction(player, dropAll);
         this.logTransaction(transaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
     default EffectTransactor logOpenInventory(final Player player) {
         final OpenMenuTransaction transaction = new OpenMenuTransaction(player);
         this.logTransaction(transaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
     default EffectTransactor logCloseInventory(final PhaseContext<@NonNull ?> current, final Player player) {
         final CloseMenuTransaction transaction = new CloseMenuTransaction(player, current.isClientSide());
         this.logTransaction(transaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
     default EffectTransactor logPlaceRecipe(final boolean shift, final RecipeHolder<Recipe<?>> recipe, final ServerPlayer player, final CraftingInventory craftInv) {
         final PlaceCraftingRecipeTransaction transaction = new PlaceCraftingRecipeTransaction(player, shift, recipe, craftInv);
         this.logTransaction(transaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
     default EffectTransactor logPlaceCookingRecipe(final BlockEntity blockEntity, boolean shift, final RecipeHolder<?> recipe, final ServerPlayer player) {
         final PlaceCookingRecipeTransaction transaction = new PlaceCookingRecipeTransaction(blockEntity, player, shift, recipe);
         this.logTransaction(transaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
     default void logSelectTrade(final ServerPlayer player, final int item) {
@@ -404,12 +485,12 @@ interface TransactionSink {
     default EffectTransactor logIgnoredInventory(AbstractContainerMenu containerMenu) {
         final ExplicitInventoryOmittedTransaction transaction = new ExplicitInventoryOmittedTransaction(containerMenu);
         this.logTransaction(transaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
     default EffectTransactor logInventoryTransaction(final AbstractContainerMenu containerMenu) {
         final InventoryTransaction transaction = new InventoryTransaction((Inventory) containerMenu);
         this.logTransaction(transaction);
-        return this.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 }

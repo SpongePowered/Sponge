@@ -50,22 +50,20 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.common.bridge.CreatorTrackedBridge;
 import org.spongepowered.common.bridge.world.level.chunk.ActiveChunkReferantBridge;
 import org.spongepowered.common.bridge.world.level.chunk.LevelChunkBridge;
-import org.spongepowered.common.bridge.world.level.chunk.TrackedLevelChunkBridge;
 import org.spongepowered.common.entity.PlayerTracker;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhasePrinter;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
 import org.spongepowered.common.event.tracking.context.transaction.block.BlockChangeFrame;
-import org.spongepowered.common.event.tracking.context.transaction.effect.BlockAddedEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.OldBlockOnReplaceEffect;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.phase.generation.ChunkLoadContext;
 import org.spongepowered.common.event.tracking.phase.generation.GenerationPhase;
 
 
 
 @Mixin(LevelChunk.class)
-public abstract class LevelChunkMixin_Tracker extends ChunkAccessMixin_Tracker implements TrackedLevelChunkBridge, LevelHeightAccessor {
+public abstract class LevelChunkMixin_Tracker extends ChunkAccessMixin_Tracker implements LevelHeightAccessor {
     // @formatter:off
     @Shadow @Final net.minecraft.world.level.Level level;
 
@@ -167,7 +165,7 @@ public abstract class LevelChunkMixin_Tracker extends ChunkAccessMixin_Tracker i
             }
             return;
         }
-        try (final @Nullable EffectTransactor ignored = frame.scope(OldBlockOnReplaceEffect.getInstance())) {
+        try (final @Nullable EffectTransactor ignored = frame.scope(ProcessingSideEffect.OLD_BLOCK_ON_REPLACE)) {
             original.call(oldState, level, pos, newState, movedByPiston);
         }
     }
@@ -200,7 +198,7 @@ public abstract class LevelChunkMixin_Tracker extends ChunkAccessMixin_Tracker i
         if (!frame.flag().performBlockPhysics()) {
             return;
         }
-        try (final @Nullable EffectTransactor ignored = frame.scope(BlockAddedEffect.getInstance())) {
+        try (final @Nullable EffectTransactor ignored = frame.scope(ProcessingSideEffect.BLOCK_ADDED)) {
             original.call(newState, level, pos, oldState, movedByPiston);
         }
     }
@@ -237,7 +235,7 @@ public abstract class LevelChunkMixin_Tracker extends ChunkAccessMixin_Tracker i
         method = "setBlockEntity",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/block/entity/BlockEntity;clearRemoved()V"))
     private void tracker$SetActiveChunkOnTileEntityAdd(final BlockEntity tileEntityIn, final CallbackInfo ci) {
-        ((ActiveChunkReferantBridge) tileEntityIn).bridge$setActiveChunk(this);
+        ((ActiveChunkReferantBridge) tileEntityIn).bridge$setActiveChunk((LevelChunkBridge) this);
         // Make sure to set creator/notifier for TE if any chunk data exists
         // Failure to do this during chunk load will cause TE's to not have proper user tracking
         ((CreatorTrackedBridge) tileEntityIn).tracker$setTrackedUUID(PlayerTracker.Type.CREATOR, ((LevelChunkBridge) this).bridge$getBlockCreatorUUID(tileEntityIn.getBlockPos()).orElse(null));

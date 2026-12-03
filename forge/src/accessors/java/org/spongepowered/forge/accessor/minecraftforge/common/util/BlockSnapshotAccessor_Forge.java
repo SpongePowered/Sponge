@@ -22,33 +22,32 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-package org.spongepowered.common.event.tracking.context.transaction.effect;
+package org.spongepowered.forge.accessor.minecraftforge.common.util;
 
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.common.util.BlockSnapshot;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.gen.Invoker;
+import org.spongepowered.common.UntransformedInvokerError;
 
-import java.util.Collections;
-import java.util.List;
+@Mixin(value = BlockSnapshot.class, remap = false)
+public interface BlockSnapshotAccessor_Forge {
 
-public final class EffectResult {
-
-    public static final EffectResult NULL_RETURN = new EffectResult(null, true);
-    public static final EffectResult NULL_PASS = new EffectResult(null, false);
-
-    public final @Nullable BlockState resultingState;
-    public final List<ItemStack> drops;
-    public final boolean hasResult;
-
-    public EffectResult(final @Nullable BlockState resultingState, final boolean hasResult) {
-        this.resultingState = resultingState;
-        this.hasResult = hasResult;
-        this.drops = Collections.emptyList();
-    }
-
-    public EffectResult(final @Nullable BlockState resultingState, final List<ItemStack> drops, final boolean hasResult) {
-        this.resultingState = resultingState;
-        this.drops = drops;
-        this.hasResult = hasResult;
+    @Invoker("<init>")
+    static BlockSnapshot invoker$new(
+        final ResourceKey<Level> dim,
+        final LevelAccessor level,
+        final BlockPos pos,
+        final BlockState state,
+        final @Nullable CompoundTag nbt,
+        final int flags
+    ) {
+        throw new UntransformedInvokerError();
     }
 }

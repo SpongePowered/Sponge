@@ -55,7 +55,6 @@ import org.spongepowered.api.item.inventory.Container;
 import org.spongepowered.api.item.inventory.ItemStackSnapshot;
 import org.spongepowered.api.item.inventory.Slot;
 import org.spongepowered.api.item.inventory.transaction.SlotTransaction;
-import org.spongepowered.api.world.BlockChangeFlag;
 import org.spongepowered.api.world.World;
 import org.spongepowered.common.block.SpongeBlockSnapshot;
 import org.spongepowered.common.bridge.server.TickTaskBridge;
@@ -65,7 +64,6 @@ import org.spongepowered.common.bridge.world.level.TrackableBlockEventDataBridge
 import org.spongepowered.common.bridge.world.level.chunk.LevelChunkBridge;
 import org.spongepowered.common.entity.PlayerTracker;
 import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
-import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.phase.general.ExplosionContext;
 import org.spongepowered.common.event.tracking.phase.packet.PacketPhase;
 import org.spongepowered.common.event.tracking.phase.tick.LocationBasedTickContext;
@@ -320,21 +318,6 @@ public interface IPhaseState<C extends PhaseContext<C>> {
      */
     default boolean allowsEventListener() {
         return true;
-    }
-
-    /**
-     * Specifically captures a block change by {@link org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier#logBlockChange(SpongeBlockSnapshot, BlockState, BlockChangeFlag)}
-     * such that the change of a {@link BlockState} will be appropriately logged, along with any changes of tile entities being removed
-     * or added, likewise, this will avoid duplicating transactions later after the fact, in the event that multiple changes are taking
-     * place, including but not withstanding, tile entity replacements after the fact.
-     * @return
-     */
-    default ChangeBlock createTransaction(final C phaseContext,
-        final SpongeBlockSnapshot originalBlockSnapshot, final BlockState newState, final BlockChangeFlag flags) {
-        final ChangeBlock changeBlock = phaseContext.getTransactor()
-            .logBlockChange(originalBlockSnapshot, newState, flags);
-
-        return changeBlock;
     }
 
     default BlockChange associateBlockChangeWithSnapshot(

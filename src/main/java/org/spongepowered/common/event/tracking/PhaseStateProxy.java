@@ -49,14 +49,12 @@ import org.spongepowered.api.item.inventory.Container;
 import org.spongepowered.api.item.inventory.ItemStackSnapshot;
 import org.spongepowered.api.item.inventory.Slot;
 import org.spongepowered.api.item.inventory.transaction.SlotTransaction;
-import org.spongepowered.api.world.BlockChangeFlag;
 import org.spongepowered.common.block.SpongeBlockSnapshot;
 import org.spongepowered.common.bridge.server.TickTaskBridge;
 import org.spongepowered.common.bridge.world.TrackedWorldBridge;
 import org.spongepowered.common.bridge.world.level.TrackableBlockEventDataBridge;
 import org.spongepowered.common.entity.PlayerTracker;
 import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
-import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.phase.general.ExplosionContext;
 import org.spongepowered.common.event.tracking.phase.tick.LocationBasedTickContext;
 import org.spongepowered.common.world.BlockChange;
@@ -244,19 +242,6 @@ public interface PhaseStateProxy<C extends PhaseContext<C>> {
      */
     default boolean allowsEventListener() {
         return this.getState().allowsEventListener();
-    }
-
-    /**
-     * Specifically captures a block change by {@link org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier#logBlockChange(SpongeBlockSnapshot, BlockState, BlockChangeFlag)}
-     * such that the change of a {@link BlockState} will be appropriately logged, along with any changes of tile entities being removed
-     * or added, likewise, this will avoid duplicating transactions later after the fact, in the event that multiple changes are taking
-     * place, including but not withstanding, tile entity replacements after the fact.
-     * @return
-     */
-    default ChangeBlock createTransaction(final SpongeBlockSnapshot originalBlockSnapshot, final BlockState newState,
-        final BlockChangeFlag flags
-    ) {
-        return this.getState().createTransaction(this.asContext(), originalBlockSnapshot, newState, flags);
     }
 
     default BlockChange associateBlockChangeWithSnapshot(

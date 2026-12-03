@@ -24,16 +24,33 @@
  */
 package org.spongepowered.common.event.tracking.context.transaction.effect;
 
-import net.minecraft.world.level.block.state.BlockState;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.BlockPipeline;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.PipelineCursor;
-import org.spongepowered.common.world.SpongeBlockChangeFlag;
+/**
+ * The side effect of a transaction that the transactions logged while it runs are children of. Vanilla runs the side
+ * effects itself, so each one only labels its children, and a side effect resumes the last one of its transaction
+ * when it has the same label.
+ */
+public enum ProcessingSideEffect {
 
-@FunctionalInterface
-public interface ProcessingSideEffect {
-
-    EffectResult processSideEffect(BlockPipeline pipeline, PipelineCursor oldState, BlockState newState, SpongeBlockChangeFlag flag,
-        int limit
-    );
-
+    // The new state's onPlace after a block change
+    BLOCK_ADDED,
+    // A player's inventory changes being sent to the player
+    BROADCAST_INVENTORY_CHANGES,
+    // The items that an entity drops
+    ENTITY_PERFORMING_DROPS,
+    // What an exploded block does while it explodes, such as priming TNT
+    EXPLODE_BLOCK,
+    // A player's inventory changing
+    INVENTORY,
+    // The neighbor and comparator updates after a block change
+    NOTIFY_NEIGHBOR,
+    // The old state's onRemove after a block change
+    OLD_BLOCK_ON_REPLACE,
+    // The drops that a block prepares before it is destroyed
+    PREPARE_BLOCK_DROPS,
+    // The drops that an explosion pops after it has destroyed its blocks
+    SPAWN_DESTRUCT_BLOCKS,
+    // The shape updates of the blocks around a block change
+    UPDATE_CONNECTING_BLOCKS,
+    // Forge's and NeoForge's block state change hook, the last side effect of a block change
+    WORLD_BLOCK_CHANGE_COMPLETE
 }

@@ -4,11 +4,11 @@
   "package": "org.spongepowered.forge.mixin.tracker",
   "priority": 1302,
   "mixins": [
+    "minecraftforge.common.ForgeHooksMixin_Forge_Tracker",
     "server.level.ServerPlayerGameModeMixin_Forge_Tracker",
     "world.item.BoneMealItemMixin_Forge_Tracker",
     "world.level.LevelMixin_Forge_Tracker",
     "world.level.block.BlockMixin_Forge_Tracker",
-    "world.level.block.state.BlockBehaviorMixin_Forge_Tracker",
-    "world.level.chunk.LevelChunkMixin_Forge_Tracker"
+    "world.level.block.state.BlockBehaviorMixin_Forge_Tracker"
   ]
 }

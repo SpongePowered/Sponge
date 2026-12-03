@@ -24,7 +24,6 @@
  */
 package org.spongepowered.forge.mixin.tracker.world.level;
 
-import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -47,9 +46,7 @@ import org.spongepowered.common.bridge.world.level.LevelBridge;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
 import org.spongepowered.common.event.tracking.context.transaction.block.BlockChangeFrame;
-import org.spongepowered.common.event.tracking.context.transaction.effect.NotifyNeighborSideEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateConnectingBlocksEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.WorldBlockChangeCompleteEffect;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.util.Constants;
 
 /**
@@ -57,8 +54,10 @@ import org.spongepowered.common.util.Constants;
  * their parent. Forge moves them out of Level#setBlock into Level#markAndNotifyBlock, so the frame of the
  * Level#setBlock call is handed over to that call and bound once at its start.
  *
- * <p>Forge can also capture block snapshots instead of notifying, and replay the notifications later. Sponge
- * logs the change itself, so the capture stays off on server levels, as it was while Sponge replaced setBlock.</p>
+ * <p>Forge can also capture block snapshots instead of notifying, and replay the notifications later. A write under
+ * a mod's capture opens no frame, so the capture and its replay stay the mod's, and what the mod leaves changed is
+ * logged from before the capture, see LevelMixin_Tracker#tracker$openBlockChangeFrame. Only Forge's own capture
+ * around an item use is left off where Sponge logs the change, see ForgeHooksMixin_Forge_Tracker.</p>
  */
 @Mixin(Level.class)
 public abstract class LevelMixin_Forge_Tracker implements LevelBridge {
@@ -131,7 +130,7 @@ public abstract class LevelMixin_Forge_Tracker implements LevelBridge {
         final @Nullable BlockChangeFrame frame = frameRef.get();
         try (final @Nullable EffectTransactor ignored = frame == null
             ? null
-            : frame.resume(NotifyNeighborSideEffect.getInstance())) {
+            : frame.resume(ProcessingSideEffect.NOTIFY_NEIGHBOR)) {
             original.call(level, pos, block);
         }
     }
@@ -154,7 +153,7 @@ public abstract class LevelMixin_Forge_Tracker implements LevelBridge {
         final @Nullable BlockChangeFrame frame = frameRef.get();
         try (final @Nullable EffectTransactor ignored = frame == null
             ? null
-            : frame.resume(NotifyNeighborSideEffect.getInstance())) {
+            : frame.resume(ProcessingSideEffect.NOTIFY_NEIGHBOR)) {
             original.call(level, pos, block);
         }
     }
@@ -180,7 +179,7 @@ public abstract class LevelMixin_Forge_Tracker implements LevelBridge {
         final @Nullable BlockChangeFrame frame = frameRef.get();
         try (final @Nullable EffectTransactor ignored = frame == null
             ? null
-            : frame.resume(UpdateConnectingBlocksEffect.getInstance())) {
+            : frame.resume(ProcessingSideEffect.UPDATE_CONNECTING_BLOCKS)) {
             original.call(state, level, pos, flags, limit);
         }
     }
@@ -205,7 +204,7 @@ public abstract class LevelMixin_Forge_Tracker implements LevelBridge {
         final @Nullable BlockChangeFrame frame = frameRef.get();
         try (final @Nullable EffectTransactor ignored = frame == null
             ? null
-            : frame.resume(UpdateConnectingBlocksEffect.getInstance())) {
+            : frame.resume(ProcessingSideEffect.UPDATE_CONNECTING_BLOCKS)) {
             original.call(state, level, pos, flags, limit);
         }
     }
@@ -256,21 +255,9 @@ public abstract class LevelMixin_Forge_Tracker implements LevelBridge {
         if (!frame.flag().performBlockPhysics()) {
             return;
         }
-        try (final @Nullable EffectTransactor ignored = frame.scope(WorldBlockChangeCompleteEffect.getInstance())) {
+        try (final @Nullable EffectTransactor ignored = frame.scope(ProcessingSideEffect.WORLD_BLOCK_CHANGE_COMPLETE)) {
             original.call(state, level, pos, oldState);
         }
-    }
-
-    // Keeps Forge's block snapshot capture off on server levels, since Sponge logs the change instead
-    @ModifyExpressionValue(
-        method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
-        at = @At(
-            value = "FIELD",
-            target = "Lnet/minecraft/world/level/Level;captureBlockSnapshots:Z"
-        )
-    )
-    private boolean forgeTracker$keepSnapshotCaptureOff(final boolean capturing) {
-        return capturing && this.bridge$isFake();
     }
 
     /**

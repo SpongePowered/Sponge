@@ -66,7 +66,7 @@ import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
 import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
-import org.spongepowered.common.event.tracking.context.transaction.effect.InventoryEffect;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.PlayerInventoryTransaction;
 import org.spongepowered.common.event.tracking.phase.player.PlayerPhase;
 import org.spongepowered.common.registry.provider.DirectionFacingProvider;
@@ -147,14 +147,14 @@ public abstract class ServerPlayerGameModeMixin_Tracker {
         // Log change in hand
         final PhaseContext<?> context = PhaseTracker.getInstance().getPhaseContext();
         final TransactionalCaptureSupplier transactor = context.getTransactor();
-        if (!transactor.isEmpty()) { // TODO: API 14 composite event
-            try (final EffectTransactor ignored = context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()))) {
+        if (transactor.hasTransactions()) { // TODO: API 14 composite event
+            try (final EffectTransactor ignored = context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY))) {
                 transactor.logPlayerInventoryChange(this.player, PlayerInventoryTransaction.EventCreator.STANDARD);
                 this.player.inventoryMenu.broadcastChanges();
             }
         } else {
             transactor.logPlayerInventoryChange(this.player, PlayerInventoryTransaction.EventCreator.STANDARD);
-            try (final EffectTransactor ignored = context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()))) {
+            try (final EffectTransactor ignored = context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY))) {
                 this.player.inventoryMenu.broadcastChanges();
             }
         }
@@ -196,14 +196,14 @@ public abstract class ServerPlayerGameModeMixin_Tracker {
         // Log change in hand
         final PhaseContext<?> context = PhaseTracker.getInstance().getPhaseContext();
         final TransactionalCaptureSupplier transactor = context.getTransactor();
-        if (!transactor.isEmpty()) { // TODO: API 14 composite event
-            try (final EffectTransactor ignored = context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()))) {
+        if (transactor.hasTransactions()) { // TODO: API 14 composite event
+            try (final EffectTransactor ignored = context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY))) {
                 transactor.logPlayerInventoryChange(this.player, PlayerInventoryTransaction.EventCreator.STANDARD);
                 this.player.inventoryMenu.broadcastChanges();
             }
         } else {
             transactor.logPlayerInventoryChange(this.player, PlayerInventoryTransaction.EventCreator.STANDARD);
-            try (final EffectTransactor ignored = context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()))) {
+            try (final EffectTransactor ignored = context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY))) {
                 this.player.inventoryMenu.broadcastChanges();
             }
         }

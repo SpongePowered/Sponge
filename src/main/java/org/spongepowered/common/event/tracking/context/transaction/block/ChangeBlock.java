@@ -24,8 +24,6 @@
  */
 package org.spongepowered.common.event.tracking.context.transaction.block;
 
-import net.minecraft.core.BlockPos;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -34,21 +32,17 @@ import org.checkerframework.framework.qual.DefaultQualifier;
 import org.spongepowered.api.event.CauseStackManager;
 import org.spongepowered.api.event.block.ChangeBlockEvent;
 import org.spongepowered.common.block.SpongeBlockSnapshot;
-import org.spongepowered.common.bridge.world.level.block.state.BlockStateBridge;
 import org.spongepowered.common.event.tracking.BlockChangeFlagManager;
 import org.spongepowered.common.event.tracking.PhaseContext;
-import org.spongepowered.common.event.tracking.TrackingUtil;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
 import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.PrepareBlockDrops;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.util.Constants;
 import org.spongepowered.common.util.PrettyPrinter;
 import org.spongepowered.common.world.BlockChange;
 import org.spongepowered.common.world.SpongeBlockChangeFlag;
 
-import java.lang.ref.WeakReference;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.StringJoiner;
 import java.util.function.BiConsumer;
@@ -65,74 +59,9 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
     private boolean pendingAdoption;
     // Logged ahead of a block write that never came, so it neither shows in events nor restores anything
     private boolean demoted;
-
-    /**
-     * Logs a block change that has just been written into a chunk section. The snapshot keeps the replaced state and
-     * the block entity that was there before the write, with its data, since onRemove and the block entity updates
-     * that follow the write may change or remove it.
-     *
-     * @param context The context to log the change in
-     * @param level The level that the block is in
-     * @param pos The position of the block
-     * @param oldState The state that the write replaced
-     * @param newState The state that the write put there
-     * @param flag The flags that the change was made with
-     * @param limit The recursion limit that the change was made with
-     * @param existing The block entity that was there before the write
-     * @return The logged change
-     */
-    public static ChangeBlock log(
-        final PhaseContext<@NonNull ?> context,
-        final ServerLevel level,
-        final BlockPos pos,
-        final BlockState oldState,
-        final BlockState newState,
-        final SpongeBlockChangeFlag flag,
-        final int limit,
-        final @Nullable BlockEntity existing
-    ) {
-        final WeakReference<ServerLevel> ref = new WeakReference<>(level);
-        final SpongeBlockSnapshot snapshot = TrackingUtil.createPooledSnapshot(
-            oldState,
-            pos,
-            flag,
-            limit,
-            existing,
-            () -> Objects.requireNonNull(ref.get(), "ServerWorld dereferenced"),
-            Optional::empty,
-            Optional::empty
-        );
-        final ChangeBlock transaction = context.createTransaction(snapshot, newState, flag);
-        snapshot.blockChange = context.associateBlockChangeWithSnapshot(newState, oldState);
-        if (((BlockStateBridge) snapshot.state()).bridge$hasTileEntity()
-            && (snapshot.blockChange == BlockChange.BREAK || snapshot.blockChange == BlockChange.MODIFY)
-        ) {
-            transaction.queuedRemoval = existing;
-        }
-        return transaction;
-    }
-
-    /**
-     * Logs a block change before its block is written, so that what happens first, such as the drops of a destroyed
-     * block, is logged as part of it. The nested Level#setBlock that makes the write adopts the change instead of
-     * logging another one, and a change that is never adopted is demoted.
-     *
-     * @return The logged change, waiting to be adopted
-     */
-    public static ChangeBlock logPending(
-        final PhaseContext<@NonNull ?> context,
-        final ServerLevel level,
-        final BlockPos pos,
-        final BlockState oldState,
-        final BlockState newState,
-        final SpongeBlockChangeFlag flag,
-        final int limit,
-        final @Nullable BlockEntity existing
-    ) {
-        final ChangeBlock change = ChangeBlock.log(context, level, pos, oldState, newState, flag, limit, existing);
-        change.pendingAdoption = true;
-        return change;
-    }
+    // What was in the world when the change was logged, which differs from the original when a platform capture
+    // changed the block before, since the original is then the world before the capture
+    private final BlockState replacedState;
 
     /**
      * Adopts this change for a block write that replaced the old state with the new one, which is the write it was
@@ -143,7 +72,7 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
      * @return True if this change was waiting for exactly that write
      */
     public boolean adopt(final BlockState oldState, final BlockState newState) {
-        if (!this.pendingAdoption || this.originalState != oldState || this.newState != newState) {
+        if (!this.pendingAdoption || this.replacedState != oldState || this.newState != newState) {
             return false;
         }
         this.pendingAdoption = false;
@@ -168,14 +97,49 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
         this.demoted = true;
     }
 
+    /**
+     * Vetoes this change for a platform event that was cancelled before Sponge's own event is thrown, such as Forge's
+     * block place event. The change is invalid in Sponge's event and restored unless a listener makes it valid again.
+     */
+    public void veto() {
+        this.vetoed = true;
+    }
+
+    /**
+     * Gets whether this change was demoted, since the block write it was logged ahead of did not happen.
+     *
+     * @return True if the change was demoted
+     */
+    public boolean isDemoted() {
+        return this.demoted;
+    }
+
+    /**
+     * Creates the change of a block write.
+     *
+     * @param attachedSnapshot The block before the change, which the change restores when it is cancelled
+     * @param replacedState The state that was in the world when the change was logged
+     * @param newState The state that the write puts there
+     * @param blockChange The flags of the write
+     * @param pendingAdoption Whether the change is logged ahead of its write, waiting to be adopted by it
+     */
     public ChangeBlock(
-        final SpongeBlockSnapshot attachedSnapshot, final BlockState newState,
-        final SpongeBlockChangeFlag blockChange
+        final SpongeBlockSnapshot attachedSnapshot,
+        final BlockState replacedState,
+        final BlockState newState,
+        final SpongeBlockChangeFlag blockChange,
+        final boolean pendingAdoption
     ) {
         super(attachedSnapshot.getBlockPos(), (BlockState) attachedSnapshot.state(), attachedSnapshot.world());
         this.original = attachedSnapshot;
+        this.replacedState = replacedState;
         this.newState = newState;
         this.blockChangeFlag = blockChange;
+        this.pendingAdoption = pendingAdoption;
+    }
+
+    public BlockState getReplacedState() {
+        return this.replacedState;
     }
 
     public BlockState getNewState() {
@@ -294,6 +258,9 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
 
     @Override
     public EffectTransactor absorbBlockDropsPreparationChildren(final PhaseContext<@NonNull ?> context) {
-        return context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(PrepareBlockDrops.getInstance()), this);
+        return context.getTransactor().pushEffect(
+            new ResultingTransactionBySideEffect(ProcessingSideEffect.PREPARE_BLOCK_DROPS),
+            this
+        );
     }
 }

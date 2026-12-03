@@ -40,14 +40,14 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.common.bridge.world.level.LevelBridge;
 import org.spongepowered.common.event.tracking.BlockChangeFlagManager;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
 import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
-import org.spongepowered.common.event.tracking.context.transaction.effect.ExplodeBlockEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.SpawnDestructBlocksEffect;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.util.Constants;
 
 import java.util.HashMap;
@@ -80,7 +80,7 @@ public abstract class ExplosionMixin_Tracker {
         @Share("exploded") final LocalRef<@Nullable Map<BlockPos, ChangeBlock>> explodedRef
     ) {
         final PhaseTracker tracker = PhaseTracker.SERVER;
-        if (level.isClientSide
+        if (((LevelBridge) level).bridge$isFake()
             || state.isAir()
             || explosion.getBlockInteraction() == Explosion.BlockInteraction.TRIGGER_BLOCK
             || !tracker.onSidedThread()
@@ -90,7 +90,7 @@ public abstract class ExplosionMixin_Tracker {
             return;
         }
         final PhaseContext<@NonNull ?> context = tracker.getPhaseContext();
-        final ChangeBlock change = ChangeBlock.logPending(
+        final ChangeBlock change = context.getTransactor().logPendingBlockChange(
             context,
             (ServerLevel) level,
             pos,
@@ -108,16 +108,13 @@ public abstract class ExplosionMixin_Tracker {
         exploded.put(pos.immutable(), change);
         final @Nullable ChangeBlock enclosing = tracker.swapAdoptableChange(change);
         try (final EffectTransactor ignored = context.getTransactor().pushEffect(
-            new ResultingTransactionBySideEffect(ExplodeBlockEffect.getInstance()),
+            new ResultingTransactionBySideEffect(ProcessingSideEffect.EXPLODE_BLOCK),
             change
         )) {
             original.call(state, level, pos, explosion, dropConsumer);
         } finally {
             tracker.swapAdoptableChange(enclosing);
-            if (change.isPendingAdoption()) {
-                change.demote();
-                context.getTransactor().forgetLatestChange(change);
-            }
+            context.getTransactor().demoteIfPending(change);
         }
     }
 
@@ -147,7 +144,7 @@ public abstract class ExplosionMixin_Tracker {
         }
         try (final EffectTransactor ignored = PhaseTracker.SERVER.getPhaseContext()
             .getTransactor()
-            .pushOrResumeEffect(SpawnDestructBlocksEffect.getInstance(), change)) {
+            .pushOrResumeEffect(ProcessingSideEffect.SPAWN_DESTRUCT_BLOCKS, change)) {
             original.call(level, pos, stack);
         }
     }

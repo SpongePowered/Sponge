@@ -58,6 +58,11 @@ public class ForgeWorldHooks implements WorldHooks {
     }
 
     @Override
+    public boolean isCapturingBlockSnapshots(final Level level) {
+        return level.captureBlockSnapshots || level.restoringBlockSnapshots;
+    }
+
+    @Override
     public void postLoadWorld(final ServerLevel world) {
         MinecraftForge.EVENT_BUS.post(new LevelEvent.Load(world));
         world.getServer().markWorldsDirty();

@@ -31,8 +31,14 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.projectile.LargeFireball;
+import net.minecraft.world.entity.projectile.WitherSkull;
+import net.minecraft.world.entity.vehicle.MinecartTNT;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
@@ -54,8 +60,8 @@ import net.minecraft.world.level.lighting.LightEngine;
 import net.minecraft.world.phys.AABB;
 import org.spongepowered.api.Platform;
 import org.spongepowered.api.Sponge;
+import org.spongepowered.api.data.DataHolder;
 import org.spongepowered.api.data.Keys;
-import org.spongepowered.api.entity.explosive.fused.PrimedTNT;
 import org.spongepowered.common.test.gametest.BlockChangeTrace;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
@@ -568,9 +574,7 @@ public final class VanillaBlockChangeGameTests {
     }
 
     // An explosion with BLOCK interaction decays its drops while the blockExplosionDropDecay rule is on, as it is by
-    // default. Vanilla gives the loot an explosion radius, so each wool block survives as an item with a chance of one
-    // in the radius, which is one in two here. The chance that every destroyed block still drops is at most 1 in 256
-    // once eight or more are destroyed.
+    // default.
     //
     // Fills the structure with white wool around an explosion of power 2 at its center.
     @GameTest
@@ -593,26 +597,12 @@ public final class VanillaBlockChangeGameTests {
         );
 
         helper.startSequence()
-            .thenExecuteAfter(2, () -> {
-                final WoolOutcome outcome = VanillaBlockChangeGameTests.woolOutcome(helper, wool);
-                helper.assertTrue(
-                    outcome.destroyed() >= 8,
-                    "The explosion destroyed only " + outcome.destroyed() + " wool blocks"
-                );
-                helper.assertTrue(
-                    outcome.dropped() < outcome.destroyed(),
-                    "Every one of the "
-                        + outcome.destroyed()
-                        + " destroyed wool blocks dropped, so the explosion did not decay its drops"
-                );
-            })
+            .thenExecuteAfter(2, () -> VanillaBlockChangeGameTests.assertDropsDecayed(helper, wool))
             .thenSucceed();
     }
 
     // Primed TNT explodes with TNT interaction, which does not decay drops while the tntExplosionDropDecay rule is off,
-    // as it is by default. Vanilla then gives the loot no explosion radius, so every destroyed wool block drops. The
-    // TNT gets Sponge's explosion radius key set to 2 so that its explosion stays inside the structure, since the rule
-    // does not depend on the radius.
+    // as it is by default. Vanilla then gives the loot no explosion radius, so every destroyed wool block drops.
     //
     // Fills the structure with white wool around the primed TNT at its center.
     @GameTest(maxTicks = 40)
@@ -626,24 +616,143 @@ public final class VanillaBlockChangeGameTests {
         );
         final PrimedTnt tnt = new PrimedTnt(level, center.getX() + 0.5, center.getY(), center.getZ() + 0.5, null);
         tnt.setFuse(1);
-        helper.assertTrue(
-            ((PrimedTNT) tnt).offer(Keys.EXPLOSION_RADIUS, 2).isSuccessful(),
-            "The TNT's explosion radius was not set"
-        );
+        VanillaBlockChangeGameTests.limitExplosionRadius(helper, tnt);
 
         level.addFreshEntity(tnt);
 
         helper.startSequence()
             .thenWaitUntil(() -> helper.assertTrue(tnt.isRemoved(), "The TNT has not exploded"))
-            .thenExecuteAfter(2, () -> {
-                final WoolOutcome outcome = VanillaBlockChangeGameTests.woolOutcome(helper, wool);
-                helper.assertTrue(outcome.destroyed() > 0, "The explosion destroyed no wool");
-                helper.assertValueEqual(
-                    outcome.dropped(),
-                    (int) outcome.destroyed(),
-                    "wool items dropped by the explosion"
-                );
-            })
+            .thenExecuteAfter(2, () -> VanillaBlockChangeGameTests.assertDroppedEverything(helper, wool))
+            .thenSucceed();
+    }
+
+    // A TNT minecart explodes with TNT interaction like primed TNT, so every destroyed wool block drops while the
+    // tntExplosionDropDecay rule is off. A primed minecart explodes once vanilla's fuse of 80 ticks has run out.
+    //
+    // Fills the structure with white wool around the primed minecart at its center.
+    @GameTest(maxTicks = 120)
+    void tntMinecartExplosionDropsEverything(final GameTestHelper helper) {
+        final List<BlockPos> wool = VanillaBlockChangeGameTests.fillWithWool(helper);
+        final BlockPos center = helper.absolutePos(VanillaBlockChangeGameTests.CENTER);
+        final ServerLevel level = helper.getLevel();
+        helper.assertFalse(
+            level.getGameRules().getBoolean(GameRules.RULE_TNT_EXPLOSION_DROP_DECAY),
+            "The tntExplosionDropDecay rule is on"
+        );
+        final MinecartTNT minecart = new MinecartTNT(level, center.getX() + 0.5, center.getY(), center.getZ() + 0.5);
+        VanillaBlockChangeGameTests.limitExplosionRadius(helper, minecart);
+
+        level.addFreshEntity(minecart);
+        minecart.primeFuse();
+
+        helper.startSequence()
+            .thenWaitUntil(() -> helper.assertTrue(minecart.isRemoved(), "The TNT minecart has not exploded"))
+            .thenExecuteAfter(2, () -> VanillaBlockChangeGameTests.assertDroppedEverything(helper, wool))
+            .thenSucceed();
+    }
+
+    // An end crystal that is hurt explodes with BLOCK interaction, so its drops decay while the blockExplosionDropDecay
+    // rule is on, as it is by default.
+    //
+    // Fills the structure with white wool around the crystal at its center.
+    @GameTest
+    void endCrystalExplosionDecaysDrops(final GameTestHelper helper) {
+        final List<BlockPos> wool = VanillaBlockChangeGameTests.fillWithWool(helper);
+        final BlockPos center = helper.absolutePos(VanillaBlockChangeGameTests.CENTER);
+        final ServerLevel level = helper.getLevel();
+        helper.assertTrue(
+            level.getGameRules().getBoolean(GameRules.RULE_BLOCK_EXPLOSION_DROP_DECAY),
+            "The blockExplosionDropDecay rule is off"
+        );
+        final EndCrystal crystal = new EndCrystal(level, center.getX() + 0.5, center.getY() + 0.5, center.getZ() + 0.5);
+        VanillaBlockChangeGameTests.limitExplosionRadius(helper, crystal);
+        level.addFreshEntity(crystal);
+
+        crystal.hurt(level.damageSources().generic(), 1.0F);
+
+        helper.startSequence()
+            .thenExecuteAfter(2, () -> VanillaBlockChangeGameTests.assertDropsDecayed(helper, wool))
+            .thenSucceed();
+    }
+
+    // An ignited creeper explodes with MOB interaction once it has swelled for 30 ticks, so its drops decay while the
+    // mobGriefing and mobExplosionDropDecay rules are on, as they are by default.
+    //
+    // Fills the structure with white wool around the creeper at its center.
+    @GameTest(maxTicks = 60)
+    void creeperExplosionDecaysDrops(final GameTestHelper helper) {
+        final List<BlockPos> wool = VanillaBlockChangeGameTests.fillWithWool(helper);
+        final BlockPos center = helper.absolutePos(VanillaBlockChangeGameTests.CENTER);
+        final ServerLevel level = helper.getLevel();
+        helper.assertTrue(
+            level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)
+                && level.getGameRules().getBoolean(GameRules.RULE_MOB_EXPLOSION_DROP_DECAY),
+            "The mobGriefing or mobExplosionDropDecay rule is off"
+        );
+        final Creeper creeper = new Creeper(EntityType.CREEPER, level);
+        creeper.moveTo(center.getX() + 0.5, center.getY(), center.getZ() + 0.5);
+        VanillaBlockChangeGameTests.limitExplosionRadius(helper, creeper);
+
+        level.addFreshEntity(creeper);
+        creeper.ignite();
+
+        helper.startSequence()
+            .thenWaitUntil(() -> helper.assertTrue(creeper.isRemoved(), "The creeper has not exploded"))
+            .thenExecuteAfter(2, () -> VanillaBlockChangeGameTests.assertDropsDecayed(helper, wool))
+            .thenSucceed();
+    }
+
+    // A large fireball, as a ghast shoots, explodes with MOB interaction where it hits a block, so its drops decay
+    // while the mobGriefing and mobExplosionDropDecay rules are on, as they are by default.
+    //
+    // Fills the structure with white wool around the fireball at its center, moving down onto the wool below it.
+    @GameTest
+    void largeFireballExplosionDecaysDrops(final GameTestHelper helper) {
+        final List<BlockPos> wool = VanillaBlockChangeGameTests.fillWithWool(helper);
+        final BlockPos center = helper.absolutePos(VanillaBlockChangeGameTests.CENTER);
+        final ServerLevel level = helper.getLevel();
+        helper.assertTrue(
+            level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)
+                && level.getGameRules().getBoolean(GameRules.RULE_MOB_EXPLOSION_DROP_DECAY),
+            "The mobGriefing or mobExplosionDropDecay rule is off"
+        );
+        final LargeFireball fireball = new LargeFireball(EntityType.FIREBALL, level);
+        fireball.moveTo(center.getX() + 0.5, center.getY() + 0.5, center.getZ() + 0.5);
+        fireball.setDeltaMovement(0.0, -1.0, 0.0);
+        VanillaBlockChangeGameTests.limitExplosionRadius(helper, fireball);
+
+        level.addFreshEntity(fireball);
+
+        helper.startSequence()
+            .thenWaitUntil(() -> helper.assertTrue(fireball.isRemoved(), "The fireball has not exploded"))
+            .thenExecuteAfter(2, () -> VanillaBlockChangeGameTests.assertDropsDecayed(helper, wool))
+            .thenSucceed();
+    }
+
+    // A wither skull explodes with MOB interaction where it hits a block, so its drops decay while the mobGriefing and
+    // mobExplosionDropDecay rules are on, as they are by default.
+    //
+    // Fills the structure with white wool around the skull at its center, moving down onto the wool below it.
+    @GameTest
+    void witherSkullExplosionDecaysDrops(final GameTestHelper helper) {
+        final List<BlockPos> wool = VanillaBlockChangeGameTests.fillWithWool(helper);
+        final BlockPos center = helper.absolutePos(VanillaBlockChangeGameTests.CENTER);
+        final ServerLevel level = helper.getLevel();
+        helper.assertTrue(
+            level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)
+                && level.getGameRules().getBoolean(GameRules.RULE_MOB_EXPLOSION_DROP_DECAY),
+            "The mobGriefing or mobExplosionDropDecay rule is off"
+        );
+        final WitherSkull skull = new WitherSkull(EntityType.WITHER_SKULL, level);
+        skull.moveTo(center.getX() + 0.5, center.getY() + 0.5, center.getZ() + 0.5);
+        skull.setDeltaMovement(0.0, -1.0, 0.0);
+        VanillaBlockChangeGameTests.limitExplosionRadius(helper, skull);
+
+        level.addFreshEntity(skull);
+
+        helper.startSequence()
+            .thenWaitUntil(() -> helper.assertTrue(skull.isRemoved(), "The wither skull has not exploded"))
+            .thenExecuteAfter(2, () -> VanillaBlockChangeGameTests.assertDropsDecayed(helper, wool))
             .thenSucceed();
     }
 
@@ -673,6 +782,43 @@ public final class VanillaBlockChangeGameTests {
             .mapToInt(ItemStack::getCount)
             .sum();
         return new WoolOutcome(destroyed, dropped);
+    }
+
+    /**
+     * Gives the explosive Sponge's explosion radius key of 2, so that its explosion stays inside the structure. The
+     * game rules that decide whether the drops decay do not depend on the radius.
+     */
+    private static void limitExplosionRadius(final GameTestHelper helper, final Entity explosive) {
+        helper.assertTrue(
+            ((DataHolder.Mutable) explosive).offer(Keys.EXPLOSION_RADIUS, 2).isSuccessful(),
+            "The explosion radius of " + explosive + " was not set"
+        );
+    }
+
+    /**
+     * Asserts that the explosion decayed its drops. Vanilla gives the loot an explosion radius, so each wool block
+     * survives as an item with a chance of one in the radius, which is one in two here. The chance that every
+     * destroyed block still drops is at most 1 in 256 once eight or more are destroyed.
+     */
+    private static void assertDropsDecayed(final GameTestHelper helper, final List<BlockPos> wool) {
+        final WoolOutcome outcome = VanillaBlockChangeGameTests.woolOutcome(helper, wool);
+        helper.assertTrue(
+            outcome.destroyed() >= 8,
+            "The explosion destroyed only " + outcome.destroyed() + " wool blocks"
+        );
+        helper.assertTrue(
+            outcome.dropped() < outcome.destroyed(),
+            "Every one of the "
+                + outcome.destroyed()
+                + " destroyed wool blocks dropped, so the explosion did not decay its drops"
+        );
+    }
+
+    /** Asserts that the explosion destroyed wool and that every destroyed wool block dropped */
+    private static void assertDroppedEverything(final GameTestHelper helper, final List<BlockPos> wool) {
+        final WoolOutcome outcome = VanillaBlockChangeGameTests.woolOutcome(helper, wool);
+        helper.assertTrue(outcome.destroyed() > 0, "The explosion destroyed no wool");
+        helper.assertValueEqual(outcome.dropped(), (int) outcome.destroyed(), "wool items dropped by the explosion");
     }
 
     /** The calls that a change made at its position, and what the changing method returned */

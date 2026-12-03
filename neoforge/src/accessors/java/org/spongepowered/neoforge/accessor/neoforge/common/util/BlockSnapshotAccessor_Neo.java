@@ -22,36 +22,32 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-package org.spongepowered.neoforge.mixin.tracker.world.level.chunk;
+package org.spongepowered.neoforge.accessor.neoforge.common.util;
 
-import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.chunk.LevelChunk;
-import org.spongepowered.asm.mixin.Final;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.common.util.BlockSnapshot;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.common.bridge.world.level.LevelBridge;
+import org.spongepowered.asm.mixin.gen.Invoker;
+import org.spongepowered.common.UntransformedInvokerError;
 
-/**
- * Keeps NeoForge's block snapshot capture from holding back onPlace in a chunk of a server level, since the capture
- * stays off there and Sponge logs the change instead.
- */
-@Mixin(LevelChunk.class)
-public abstract class LevelChunkMixin_Neo_Tracker {
+@Mixin(BlockSnapshot.class)
+public interface BlockSnapshotAccessor_Neo {
 
-    // @formatter:off
-    @Shadow @Final Level level;
-    // @formatter:on
-
-    @ModifyExpressionValue(
-        method = "setBlockState",
-        at = @At(
-            value = "FIELD",
-            target = "Lnet/minecraft/world/level/Level;captureBlockSnapshots:Z"
-        )
-    )
-    private boolean neoTracker$keepSnapshotCaptureOff(final boolean capturing) {
-        return capturing && ((LevelBridge) this.level).bridge$isFake();
+    @Invoker("<init>")
+    static BlockSnapshot invoker$new(
+        final ResourceKey<Level> dim,
+        final LevelAccessor level,
+        final BlockPos pos,
+        final BlockState state,
+        final @Nullable CompoundTag nbt,
+        final int flags
+    ) {
+        throw new UntransformedInvokerError();
     }
 }

@@ -30,5 +30,5 @@ public interface ActiveChunkReferantBridge {
 
     @Nullable LevelChunkBridge bridge$getActiveChunk();
 
-    void bridge$setActiveChunk(@Nullable TrackedLevelChunkBridge chunk);
+    void bridge$setActiveChunk(@Nullable LevelChunkBridge chunk);
 }

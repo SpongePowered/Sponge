@@ -27,6 +27,11 @@ package org.spongepowered.common.event.tracking.context.transaction;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMultimap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -35,17 +40,25 @@ import org.spongepowered.api.Sponge;
 import org.spongepowered.api.event.Cancellable;
 import org.spongepowered.api.event.CauseStackManager;
 import org.spongepowered.api.event.Event;
+import org.spongepowered.api.world.server.ServerWorld;
 import org.spongepowered.common.SpongeCommon;
+import org.spongepowered.common.block.SpongeBlockSnapshot;
+import org.spongepowered.common.event.tracking.BlockChangeFlagManager;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
+import org.spongepowered.common.event.tracking.TrackingUtil;
 import org.spongepowered.common.event.tracking.context.ICaptureSupplier;
 import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.type.TransactionType;
+import org.spongepowered.common.world.SpongeBlockChangeFlag;
 
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -70,6 +83,8 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
     private final PhaseContext<@NonNull ?> context;
     // The latest block change logged at each position, which a neighbor notification from there is about
     private final Map<Position, ChangeBlock> latestChanges = new HashMap<>();
+    // Each position that a platform capture changed, as it was before the capture, until a change logged here takes it
+    private final Map<Position, SpongeBlockSnapshot> captureOriginals = new HashMap<>();
 
     private record Position(ResourceKey world, BlockPos pos) {}
 
@@ -79,13 +94,24 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
 
 
     /**
-     * Returns {@code true} if there are no captured objects.
+     * Returns {@code true} if there are no captured objects: no transaction is logged, and no block is kept from
+     * before a platform capture, which is still to be logged as a change when the transactions are processed.
      *
      * @return {@code true} if empty
      */
     @Override
     public boolean isEmpty() {
-        return this.head == null;
+        return this.head == null && this.captureOriginals.isEmpty();
+    }
+
+    /**
+     * Returns {@code true} if a transaction is logged that a side effect can be pushed onto. A block kept from before
+     * a platform capture makes this supplier non-empty without being a transaction yet.
+     *
+     * @return {@code true} if a transaction is logged
+     */
+    public boolean hasTransactions() {
+        return this.head != null;
     }
 
     /*
@@ -147,14 +173,69 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
     }
 
     /**
-     * Forgets the change as the latest one at its position, if it still is. A change that is logged ahead of its block
-     * write but never made must not become the cause of later neighbor notifications from there.
+     * Demotes a change logged ahead of its block write when the write never adopted it. It no longer names itself as
+     * the cause of later neighbor notifications from its position, and a block it took from before a platform capture
+     * is kept again for the next change there, since the capture's change is still in the world. It replaces what a
+     * write under the capture kept there in the meantime, such as the write that was never adopted, since that block
+     * only existed during the capture.
      *
-     * @param change The change that was not made
+     * @param change The change logged ahead of its write
      */
-    public void forgetLatestChange(final ChangeBlock change) {
-        this.latestChanges.remove(new Position(change.original.world(), change.original.getBlockPos()), change);
+    public void demoteIfPending(final ChangeBlock change) {
+        if (!change.isPendingAdoption()) {
+            return;
+        }
+        change.demote();
+        final Position position = new Position(change.original.world(), change.original.getBlockPos());
+        this.latestChanges.remove(position, change);
+        if (change.original.nativeState() != change.getReplacedState()) {
+            this.captureOriginals.put(position, change.original);
+        }
     }
+
+    /**
+     * Marks the end of what is logged at the current depth, the side effect that is running or the top level, so that
+     * the block changes logged there afterwards can be listed with {@link #blockChangesSince(Mark)}.
+     *
+     * @return The mark
+     */
+    public Mark mark() {
+        return new Mark(this.effect, this.effect == null ? this.tail : this.effect.tail);
+    }
+
+    /**
+     * Lists the block changes logged at the depth of the mark since it was made, in the order they were logged. These
+     * are the changes made directly by the code that ran since then, such as an item placing its blocks, without the
+     * changes that their side effects logged under them and without changes that were demoted.
+     *
+     * @param mark The mark made before the code ran
+     * @return The block changes, empty if the transactions were processed since the mark
+     */
+    public List<ChangeBlock> blockChangesSince(final Mark mark) {
+        final List<ChangeBlock> changes = new ArrayList<>();
+        @Nullable GameTransaction<@NonNull ?> pointer;
+        if (mark.last != null) {
+            pointer = mark.last.next;
+        } else {
+            pointer = mark.effect == null ? this.head : mark.effect.head;
+        }
+        while (pointer != null) {
+            if (pointer instanceof final ChangeBlock change && !change.isDemoted()) {
+                changes.add(change);
+            }
+            pointer = pointer.next;
+        }
+        return changes;
+    }
+
+    /**
+     * Where the next transaction at a depth goes: after the last transaction logged at that depth when the mark was
+     * made, or at the head of the depth if nothing was logged there yet.
+     *
+     * @param effect The side effect that was running, or null at the top level
+     * @param last The last transaction logged at that depth, if any
+     */
+    public record Mark(@Nullable ResultingTransactionBySideEffect effect, @Nullable GameTransaction<@NonNull ?> last) {}
 
     @SuppressWarnings("DeprecatedIsStillUsed")
     @Deprecated
@@ -204,6 +285,76 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
         this.tail = null;
         this.effect = null;
         this.latestChanges.clear();
+        this.captureOriginals.clear();
+    }
+
+    /**
+     * Keeps a block as it is before a write that a platform capture makes, such as a mod simulating changes with
+     * Forge's block snapshots or restoring the ones it captured, unless an earlier write under a capture kept it
+     * already. Those writes are left to the mod and are not logged, but the first block change logged here at the
+     * position afterwards restores to the world before the capture, and a position the capture left changed is logged
+     * when the transactions are processed, so a plugin can still cancel everything the mod did.
+     *
+     * @param level The level that the block is in
+     * @param pos The position of the block
+     * @param state The block before the write
+     * @param blockEntity The block entity before the write, if any
+     * @param flag The flags of the write
+     * @param limit The recursion limit of the write
+     */
+    public void keepCaptureOriginal(
+        final ServerLevel level,
+        final BlockPos pos,
+        final BlockState state,
+        final @Nullable BlockEntity blockEntity,
+        final SpongeBlockChangeFlag flag,
+        final int limit
+    ) {
+        this.captureOriginals.computeIfAbsent(new Position(((ServerWorld) level).key(), pos.immutable()), position -> {
+            final WeakReference<ServerLevel> ref = new WeakReference<>(level);
+            return TrackingUtil.createPooledSnapshot(
+                state,
+                position.pos(),
+                flag,
+                limit,
+                blockEntity,
+                () -> Objects.requireNonNull(ref.get(), "ServerWorld dereferenced"),
+                Optional::empty,
+                Optional::empty
+            );
+        });
+    }
+
+    @Override
+    public @Nullable SpongeBlockSnapshot takeCaptureOriginal(final ResourceKey world, final BlockPos pos) {
+        return this.captureOriginals.isEmpty() ? null : this.captureOriginals.remove(new Position(world, pos));
+    }
+
+    // A position that a platform capture left different from the world before it, which no change logged here took,
+    // such as a capture its mod kept or a restore that missed a block, is logged as a change from before the capture
+    private void logCaptureLeftovers(final PhaseContext<@NonNull ?> context) {
+        for (final SpongeBlockSnapshot original : List.copyOf(this.captureOriginals.values())) {
+            final @Nullable ServerLevel level = original.getServerWorld().orElse(null);
+            if (level == null) {
+                continue;
+            }
+            final BlockPos pos = original.getBlockPos();
+            final BlockState current = level.getBlockState(pos);
+            if (current == original.nativeState()) {
+                continue;
+            }
+            this.logBlockChange(
+                context,
+                level,
+                pos,
+                current,
+                current,
+                BlockChangeFlagManager.fromNativeInt(Block.UPDATE_ALL),
+                Block.UPDATE_LIMIT,
+                level.getChunkAt(pos).getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK)
+            );
+        }
+        this.captureOriginals.clear();
     }
 
     @Override
@@ -213,8 +364,10 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
 
     @SuppressWarnings("unchecked")
     public boolean processTransactions(final PhaseContext<@NonNull ?> context) {
+        this.logCaptureLeftovers(context);
+        // Only kept blocks were captured, and the platform capture restored them all, so nothing was cancelled
         if (this.head == null) {
-            return false;
+            return true;
         }
         final ImmutableMultimap.Builder<TransactionType, ? extends Event> builder = ImmutableMultimap.builder();
         final ImmutableList<EventByTransaction<@NonNull ?>> batched = TransactionalCaptureSupplier.batchTransactions(
@@ -402,6 +555,7 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
 
     public void reset() {
         this.latestChanges.clear();
+        this.captureOriginals.clear();
         if (this.head != null) {
             this.head = null;
             this.tail = null;

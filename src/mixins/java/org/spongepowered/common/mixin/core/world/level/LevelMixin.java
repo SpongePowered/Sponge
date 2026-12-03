@@ -28,6 +28,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.entity.LightningBolt;
@@ -41,6 +42,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.TickingBlockEntity;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -79,7 +81,7 @@ import org.spongepowered.math.vector.Vector3d;
 import java.util.List;
 import java.util.function.Predicate;
 
-@Mixin(net.minecraft.world.level.Level.class)
+@Mixin(Level.class)
 public abstract class LevelMixin implements LevelBridge, LevelAccessor {
 
     // @formatter: off
@@ -99,7 +101,7 @@ public abstract class LevelMixin implements LevelBridge, LevelAccessor {
     @Shadow public abstract LevelChunk shadow$getChunkAt(BlockPos p_175726_1_);
     @Shadow public abstract DifficultyInstance shadow$getCurrentDifficultyAt(BlockPos p_175649_1_);
     @Shadow public abstract boolean shadow$isRaining();
-    @Shadow public abstract net.minecraft.world.level.block.entity.@Nullable BlockEntity shadow$getBlockEntity(BlockPos p_175625_1_);
+    @Shadow public abstract @Nullable BlockEntity shadow$getBlockEntity(BlockPos p_175625_1_);
     @Shadow public abstract WorldBorder shadow$getWorldBorder();
     //@Shadow protected abstract void shadow$postGameEventInRadius(@javax.annotation.Nullable net.minecraft.world.entity.Entity $$0, GameEvent $$1, BlockPos $$2, int $$3);
     // @formatter on
@@ -107,7 +109,7 @@ public abstract class LevelMixin implements LevelBridge, LevelAccessor {
 
     @Override
     public boolean bridge$isFake() {
-        return this.isClientSide();
+        return this.isClientSide() || !((Object) this instanceof ServerLevel);
     }
 
     @Override
@@ -185,7 +187,7 @@ public abstract class LevelMixin implements LevelBridge, LevelAccessor {
         final double x = position.x();
         final double y = position.y();
         final double z = position.z();
-        final net.minecraft.world.level.Level thisWorld = (net.minecraft.world.level.Level) (Object) this;
+        final Level thisWorld = (Level) (Object) this;
         // Not all entities have a single World parameter as their constructor
         if (type == net.minecraft.world.entity.EntityType.LIGHTNING_BOLT) {
             entity = net.minecraft.world.entity.EntityType.LIGHTNING_BOLT.create(thisWorld);

@@ -59,6 +59,7 @@ import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.transaction.block.BlockChangeFrame;
 import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
+import org.spongepowered.common.hooks.PlatformHooks;
 import org.spongepowered.common.util.Constants;
 
 import java.util.List;
@@ -108,7 +109,10 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
      * of the same call, and the tracker's slot goes back to the enclosing frame once the write returns, since the
      * side effects of the write nest block changes of their own.
      *
-     * <p>A change that is not logged and has none of Sponge's own flags runs without a frame, as vanilla code.</p>
+     * <p>A change that is not logged and has none of Sponge's own flags runs without a frame, as vanilla code. So does
+     * a change that the platform captures, such as a mod simulating changes with Forge's block snapshots, which stays
+     * the mod's to keep or restore. The block before it is kept, so that whatever the mod leaves in the world is still
+     * logged as a change from before the capture.</p>
      */
     @WrapOperation(
         method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
@@ -130,6 +134,22 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
         @Share(namespace = "sponge", value = "frame") final LocalRef<@Nullable BlockChangeFrame> frameRef
     ) {
         if (this.bridge$isFake()) {
+            return original.call(chunk, pos, state, movedByPiston);
+        }
+        if (PlatformHooks.INSTANCE.getWorldHooks().isCapturingBlockSnapshots((Level) (Object) this)) {
+            if ((Object) this instanceof final ServerLevel level && PhaseTracker.SERVER.onSidedThread()) {
+                final PhaseContext<@NonNull ?> context = PhaseTracker.SERVER.getPhaseContext();
+                if (context.recordsBlockChanges()) {
+                    context.getTransactor().keepCaptureOriginal(
+                        level,
+                        pos,
+                        chunk.getBlockState(pos),
+                        chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK),
+                        BlockChangeFlagManager.fromNativeInt(flags),
+                        limit
+                    );
+                }
+            }
             return original.call(chunk, pos, state, movedByPiston);
         }
         final PhaseTracker tracker = PhaseTracker.SERVER;
@@ -188,7 +208,7 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
             final PhaseContext<@NonNull ?> context = PhaseTracker.SERVER.getPhaseContext();
             final BlockState replacement = level.getFluidState(pos).createLegacyBlock();
             if (context.recordsBlockChanges() && replacement != state) {
-                pending.set(ChangeBlock.logPending(
+                pending.set(context.getTransactor().logPendingBlockChange(
                     context,
                     (ServerLevel) level,
                     pos,
@@ -234,10 +254,7 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
             return original.call(level, pos, state, flags, limit);
         } finally {
             tracker.swapAdoptableChange(enclosing);
-            if (change.isPendingAdoption()) {
-                change.demote();
-                tracker.getPhaseContext().getTransactor().forgetLatestChange(change);
-            }
+            tracker.getPhaseContext().getTransactor().demoteIfPending(change);
         }
     }
 

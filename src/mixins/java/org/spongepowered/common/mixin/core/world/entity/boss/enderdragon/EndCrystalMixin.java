@@ -30,6 +30,7 @@ import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.level.ExplosionDamageCalculator;
 import net.minecraft.world.level.Level;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.spongepowered.api.entity.explosive.Explosive;
 import org.spongepowered.api.event.CauseStackManager;
 import org.spongepowered.api.world.explosion.Explosion;
 import org.spongepowered.api.world.server.ServerLocation;
@@ -91,6 +92,7 @@ public abstract class EndCrystalMixin extends EntityMixin implements ExplosiveBr
                 frame.pushCause(source);
             }
             return SpongeCommonEventFactory.detonateExplosive(this, Explosion.builder()
+                .sourceExplosive((Explosive) this)
                 .location(ServerLocation.of((ServerWorld) world, x, y, z))
                 .radius(this.impl$explosionStrength)
                 .shouldPlaySmoke(smoking))

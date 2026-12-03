@@ -33,8 +33,9 @@ import org.spongepowered.api.item.inventory.ItemStackSnapshot;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
+import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
-import org.spongepowered.common.event.tracking.context.transaction.effect.BroadcastInventoryChangesEffect;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.PlayerInventoryTransaction;
 import org.spongepowered.common.util.PrettyPrinter;
 
@@ -132,7 +133,9 @@ public class PacketContext<P extends PacketContext<P>> extends PhaseContext<P> {
         final TransactionalCaptureSupplier transactor = this.getTransactor();
         if (this.packetPlayer != null) {
             transactor.logPlayerInventoryChange(this.packetPlayer, PlayerInventoryTransaction.EventCreator.STANDARD);
-            try (EffectTransactor ignored = BroadcastInventoryChangesEffect.transact(transactor)) {
+            try (EffectTransactor ignored = transactor.pushEffect(
+                new ResultingTransactionBySideEffect(ProcessingSideEffect.BROADCAST_INVENTORY_CHANGES)
+            )) {
                 this.packetPlayer.containerMenu.broadcastChanges();
             }
         }
