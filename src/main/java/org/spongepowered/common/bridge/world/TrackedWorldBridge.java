@@ -46,9 +46,6 @@ import org.spongepowered.common.event.tracking.context.transaction.effect.Intera
 import org.spongepowered.common.event.tracking.context.transaction.effect.UseItemArgs;
 import org.spongepowered.common.event.tracking.context.transaction.effect.UseItemAtArgs;
 import org.spongepowered.common.event.tracking.context.transaction.pipeline.InteractionPipeline;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.WorldPipeline;
-
-import java.util.Optional;
 
 /**
  * A specialized {@link LevelBridge} or {@link ServerLevelBridge}
@@ -56,8 +53,6 @@ import java.util.Optional;
  * methods that otherwise bear no other changes to the game.
  */
 public interface TrackedWorldBridge {
-
-    Optional<WorldPipeline.Builder> bridge$startBlockChange(BlockPos pos, BlockState state, int rawFlags);
 
     /**
      * Delegates to the {@link ServerLevel} to perform the lookup for a {@link LevelChunk}

@@ -147,6 +147,8 @@ val main by sourceSets.named("main") {
 }
 // Neo-only gametests; the common gametests come along through the root project's
 val gametest = spongeImpl.gameTestSourceSet()
+// The production module that IntelliJ runs the gametests from, since it leaves a module's own test output off
+val gametestLaunch = spongeImpl.gameTestLaunchSourceSet()
 val testSources = sourceSets.named("test") {
     spongeImpl.addDependencyToImplementation(commonTest.get(), this)
 
@@ -188,10 +190,20 @@ neoForge {
         // Minecraft gametests (common + neo); exits non-zero when a required test fails
         create("gameTestServer") {
             type = "gameTestServer"
-            sourceSet = gametest
+            sourceSet = gametestLaunch // the gametests, from a production module that IntelliJ can run
             jvmArgument("-Dsponge.gametest=true") // the gametest mixins only apply to a game test run
             jvmArgument(spongeImpl.gameTestRootsArgument())
             programArguments.addAll("--mixin.config", "mixins.sponge.gametest.json", "--mixin.config", "mixins.spongeneo.gametest.json")
+        }
+        // Dev client with the gametests registered, for /test runall in a world; tests keep what they build
+        create("gameTestClient") {
+            client()
+            sourceSet = gametestLaunch // the gametests, from a production module that IntelliJ can run
+            jvmArgument("-Dsponge.gametest=true") // the gametest mixins only apply to a game test run
+            jvmArgument("-Dneoforge.enableGameTest=true") // ticks the gametests and registers /test outside the IDE
+            jvmArgument("-Dsponge.gametest.keepBlocks=true")
+            jvmArgument(spongeImpl.gameTestRootsArgument())
+            programArguments.addAll("--mixin.config", "mixins.sponge.gametest.json")
         }
     }
 }

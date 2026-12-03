@@ -155,6 +155,8 @@ val main by sourceSets.named("main") {
 }
 // Forge-only gametests; the common gametests come along through the root project's
 val gametest = spongeImpl.gameTestSourceSet()
+// The production module that IntelliJ runs the gametests from, since it leaves a module's own test output off
+spongeImpl.gameTestLaunchSourceSet()
 val testSources = sourceSets.named("test") {
     spongeImpl.addDependencyToImplementation(commonTest.get(), this)
 
@@ -258,11 +260,24 @@ minecraft {
 
         // Minecraft gametests (common + forge); exits non-zero when a required test fails
         create("gameTestServer") {
+            ideaModule("Sponge.SpongeForge.gametestLaunch") // the IDE run needs the gametests on its classpath
             source(gametest)
             jvmArgs("-Dsponge.gametest=true") // the gametest mixins only apply to a game test run
             jvmArgs(spongeImpl.gameTestRootsArgument())
             // Forge 55 comments out the server Main's GameTestServer branch, so this starts a plain dedicated server and
             // runs no tests on its own; gameTest still runs them through JUnit, whose engine schedules them itself
+            args("--mixin.config", "mixins.sponge.gametest.json")
+        }
+        // Dev client with the gametests registered, for /test runall in a world; tests keep what they build
+        create("gameTestClient") {
+            parents(getByName("client"))
+            client(true)
+            ideaModule("Sponge.SpongeForge.gametestLaunch") // the IDE run needs the gametests on its classpath
+            source(gametest)
+            jvmArgs("-Dsponge.gametest=true") // the gametest mixins only apply to a game test run
+            jvmArgs("-Dforge.enableGameTest=true") // ticks the gametests and registers /test outside the IDE
+            jvmArgs("-Dsponge.gametest.keepBlocks=true")
+            jvmArgs(spongeImpl.gameTestRootsArgument())
             args("--mixin.config", "mixins.sponge.gametest.json")
         }
     }

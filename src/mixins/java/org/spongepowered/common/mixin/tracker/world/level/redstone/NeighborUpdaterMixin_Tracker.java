@@ -42,6 +42,7 @@ import org.spongepowered.common.entity.PlayerTracker;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
+import org.spongepowered.common.hooks.PlatformHooks;
 import org.spongepowered.common.world.volume.VolumeStreamUtils;
 
 import java.util.function.Supplier;
@@ -69,6 +70,15 @@ public interface NeighborUpdaterMixin_Tracker {
         }
 
         final PhaseContext<@NonNull ?> peek = PhaseTracker.getWorldInstance(serverLevel).getPhaseContext();
+        // Vanilla no longer passes where the update came from; the queued update that knows records it on the context.
+        // We take it before deciding whether to log, since it is recorded for this one update only.
+        final BlockPos fromPos = peek.takeNeighborUpdateSource(targetPos);
+        // A context that logs no block changes has nothing to log the notification into, and the empty context throws.
+        // A change that a mod captures or restores belongs to the mod, so we leave its notifications untracked.
+        if (!peek.recordsBlockChanges() || PlatformHooks.INSTANCE.getWorldHooks().isCapturingBlockSnapshots(level)) {
+            original.call(targetState, level, targetPos, fromBlock, orientation, movement);
+            return;
+        }
         final var targetChunk = serverLevel.getChunkAt(targetPos);
         final Supplier<ServerLevel> worldSupplier = VolumeStreamUtils.createWeaklyReferencedSupplier(serverLevel, "ServerWorld");
         final net.minecraft.world.level.block.entity.@Nullable BlockEntity existingTile = targetChunk.getBlockEntity(
@@ -76,8 +86,6 @@ public interface NeighborUpdaterMixin_Tracker {
             LevelChunk.EntityCreationType.CHECK
         );
 
-        // Vanilla no longer passes where the update came from; the queued update that knows records it on the context
-        final BlockPos fromPos = peek.takeNeighborUpdateSource(targetPos);
         peek.associateNeighborStateNotifier(fromPos, targetState.getBlock(), targetPos, serverLevel, PlayerTracker.Type.NOTIFIER);
         try (final EffectTransactor ignored = peek.getTransactor().logNeighborNotification(worldSupplier, fromPos, fromBlock, targetPos, targetState, existingTile)) {
             original.call(targetState, level, targetPos, fromBlock, orientation, movement);

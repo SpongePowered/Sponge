@@ -34,6 +34,8 @@ import net.minecraft.gametest.framework.TestEnvironmentDefinition;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Rotation;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
@@ -47,6 +49,7 @@ import org.spongepowered.api.event.EventListenerRegistration;
 import org.spongepowered.api.event.Order;
 import org.spongepowered.common.launch.Launch;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -70,6 +73,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -83,6 +87,8 @@ public final class SpongeGameTests {
      * of compiled classes or a jar. Sponge's own roots name no plugin, so its tests are in the {@code sponge} namespace.
      */
     public static final String ROOTS = "sponge.gametest.roots";
+
+    private static final Logger LOGGER = LogManager.getLogger("sponge");
 
     private static final Pattern WORD_START = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])");
     private static final String GROUP = Type.getDescriptor(GameTestGroup.class);
@@ -239,24 +245,48 @@ public final class SpongeGameTests {
      * Every {@link GameTestGroup} class under the {@link #ROOTS}, read with ASM so that only test classes are loaded.
      * The roots only say where to look: the classes load through the game layer, so each root must be part of a
      * loaded plugin, as a plugin's test output is part of the plugin under test.
+     *
+     * <p>Sponge's own roots name both Gradle's and IntelliJ's output, and only the output of the build that launched
+     * the game is on its classpath, which the dev launch reads its own classes from. The other one may be missing or
+     * stale, so it is skipped.</p>
      */
     private static List<Class<?>> scan() {
         final @Nullable String roots = System.getProperty(SpongeGameTests.ROOTS);
         if (roots == null || roots.isBlank()) {
             throw new IllegalStateException("No gametest roots: the build passes -D" + SpongeGameTests.ROOTS + "=[<plugin id>=]<path>&<path>;...");
         }
+        final Set<Path> classpath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+            .map(entry -> Path.of(entry).toAbsolutePath().normalize())
+            .collect(Collectors.toSet());
         final Set<Class<?>> found = new LinkedHashSet<>();
+        boolean ownRoots = false;
+        boolean ownRootOnClasspath = false;
         for (final String entry : roots.split(";")) {
             final int equals = entry.indexOf('=');
             final String prefix = equals < 0 ? "" : entry.substring(0, equals);
             // A path may hold '=', but a plugin id never holds a path separator
             final @Nullable String owner = prefix.isEmpty() || prefix.indexOf('/') >= 0 || prefix.indexOf('\\') >= 0 ? null : prefix;
             for (final String path : (owner == null ? entry : entry.substring(equals + 1)).split("&")) {
-                if (!path.isEmpty()) {
-                    SpongeGameTests.scan(Path.of(path), owner, found);
+                if (path.isEmpty()) {
+                    continue;
                 }
+                final Path root = Path.of(path);
+                if (owner == null) {
+                    ownRoots = true;
+                    if (!classpath.contains(root.toAbsolutePath().normalize())) {
+                        SpongeGameTests.LOGGER.debug("Skipping gametest root {}, which is not on the classpath", root);
+                        continue;
+                    }
+                    ownRootOnClasspath = true;
+                }
+                SpongeGameTests.LOGGER.debug("Scanning gametest root {}", root);
+                SpongeGameTests.scan(root, owner, found);
             }
         }
+        if (ownRoots && !ownRootOnClasspath) {
+            throw new IllegalStateException("None of Sponge's gametest roots is on the classpath: " + roots);
+        }
+        SpongeGameTests.LOGGER.debug("Classpath of the gametest scan: {}", classpath);
         return List.copyOf(found);
     }
 
