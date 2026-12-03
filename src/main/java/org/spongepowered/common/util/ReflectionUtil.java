@@ -26,6 +26,7 @@ package org.spongepowered.common.util;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.InsideBlockEffectApplier;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -50,7 +51,9 @@ public final class ReflectionUtil {
         BlockState.class,
         Level.class,
         BlockPos.class,
-        Entity.class
+        Entity.class,
+        InsideBlockEffectApplier.class,
+        boolean.class
     };
     private static final Class<?>[] PLAYER_TOUCH_METHOD_ARGS= {
         Player.class

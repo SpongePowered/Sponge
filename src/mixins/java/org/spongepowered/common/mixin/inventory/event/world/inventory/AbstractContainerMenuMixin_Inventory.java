@@ -70,7 +70,7 @@ import org.spongepowered.common.event.tracking.TrackingUtil;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
 import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
-import org.spongepowered.common.event.tracking.context.transaction.effect.InventoryEffect;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.phase.tick.TileEntityTickContext;
 import org.spongepowered.common.inventory.adapter.InventoryAdapter;
 import org.spongepowered.common.inventory.custom.SpongeInventoryMenu;
@@ -424,7 +424,7 @@ public abstract class AbstractContainerMenuMixin_Inventory implements TrackedCon
         final org.spongepowered.api.item.inventory.Slot adapter = ((InventoryAdapter) inv.player.getInventory()).inventoryAdapter$getSlot(index).get();
         final SlotTransaction newTransaction = new SlotTransaction(adapter, oldItem, newItem);
         transactor.logSlotTransaction(phaseContext, newTransaction, (AbstractContainerMenu) (Object) this);
-        transactor.pushEffect(new ResultingTransactionBySideEffect(InventoryEffect.getInstance()));
+        transactor.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
     @Override
