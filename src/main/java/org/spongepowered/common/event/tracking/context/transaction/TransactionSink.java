@@ -41,7 +41,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.ticks.ScheduledTick;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -64,7 +63,6 @@ import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.TrackingUtil;
 import org.spongepowered.common.event.tracking.UnwindingPhaseContext;
 import org.spongepowered.common.event.tracking.context.transaction.block.AddBlockEventTransaction;
-import org.spongepowered.common.event.tracking.context.transaction.block.AddTileEntity;
 import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.context.transaction.block.NeighborNotification;
 import org.spongepowered.common.event.tracking.context.transaction.block.PrepareBlockDropsTransaction;
@@ -101,7 +99,6 @@ import org.spongepowered.common.item.util.ItemStackUtil;
 import org.spongepowered.common.util.Constants;
 import org.spongepowered.common.world.BlockChange;
 import org.spongepowered.common.world.SpongeBlockChangeFlag;
-import org.spongepowered.common.world.volume.VolumeStreamUtils;
 
 import java.lang.ref.WeakReference;
 import java.util.Objects;
@@ -235,40 +232,21 @@ interface TransactionSink {
     }
 
 
-    default boolean logTileReplacement(
+    default void logTileReplacement(
         final BlockPos pos, final @Nullable BlockEntity existing, final @Nullable BlockEntity proposed,
         final Supplier<ServerLevel> worldSupplier
     ) {
         if (proposed == null) {
-            return false;
+            return;
         }
         this.logTransaction(new ReplaceBlockEntity(pos, existing, proposed, worldSupplier));
-        return true;
     }
 
-    default boolean logTileAddition(
-        final BlockEntity tileEntity,
-        final Supplier<ServerLevel> worldSupplier, final LevelChunk chunk
-    ) {
-
-        this.logTransaction(this.createTileAdditionTransaction(tileEntity, worldSupplier, chunk));
-
-        return true;
-    }
-    default AddTileEntity createTileAdditionTransaction(final BlockEntity tileentity,
-        final Supplier<ServerLevel> worldSupplier, final LevelChunk chunk
-    ) {
-        final Supplier<LevelChunk> weaklyReferencedSupplier = VolumeStreamUtils.createWeaklyReferencedSupplier(chunk, "LevelChunk");
-
-        return new AddTileEntity(tileentity, worldSupplier, weaklyReferencedSupplier);
-    }
-
-    default boolean logTileRemoval(final @Nullable BlockEntity tileentity, final Supplier<ServerLevel> worldSupplier) {
+    default void logTileRemoval(final @Nullable BlockEntity tileentity, final Supplier<ServerLevel> worldSupplier) {
         if (tileentity == null) {
-            return false;
+            return;
         }
         this.logTransaction(new RemoveBlockEntity(tileentity, worldSupplier));
-        return true;
     }
 
     default @Nullable EffectTransactor ensureEntityDropTransactionEffect(final Entity entity) {

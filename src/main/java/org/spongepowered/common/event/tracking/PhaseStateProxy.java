@@ -32,7 +32,6 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.ticks.ScheduledTick;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -136,6 +135,10 @@ public interface PhaseStateProxy<C extends PhaseContext<C>> {
 
     default boolean doesBlockEventTracking() {
         return this.getState().doesBlockEventTracking(this.asContext());
+    }
+
+    default boolean recordsBlockChanges() {
+        return this.getState().recordsBlockChanges(this.asContext());
     }
 
     /**
@@ -290,10 +293,6 @@ public interface PhaseStateProxy<C extends PhaseContext<C>> {
         final Cause currentCause
     ) {
         return this.getState().createSpawnEvent(this.asContext(), parent, collect, currentCause);
-    }
-
-    default void populateLootContext(final LootParams.Builder lootBuilder) {
-        this.getState().populateLootContext(this.asContext(), lootBuilder);
     }
 
     default Operation getBlockOperation(final SpongeBlockSnapshot original, final SpongeBlockSnapshot result) {

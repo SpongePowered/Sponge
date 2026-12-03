@@ -40,6 +40,7 @@ import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.ICaptureSupplier;
 import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.type.TransactionType;
 
 import java.util.Collections;
@@ -119,6 +120,40 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
 
     void popEffect(final EffectTransactor transactor) {
         this.effect = transactor.previousEffect;
+    }
+
+    /**
+     * Pushes an effect with the given label onto the parent, or resumes the parent's last effect when it has the same
+     * label. Vanilla makes some side effects with several calls in a row, such as the neighbor update followed by the
+     * comparator update, and resuming keeps their children in one effect, so they are batched into one event.
+     *
+     * @param label The side effect that the children are caused by
+     * @param parent The transaction that the side effect belongs to
+     * @return The transactor to close once the side effect has run
+     */
+    public EffectTransactor pushOrResumeEffect(
+        final ProcessingSideEffect label,
+        final GameTransaction<@NonNull ?> parent
+    ) {
+        final @Nullable ResultingTransactionBySideEffect last = parent.sideEffects == null
+            ? null
+            : parent.sideEffects.peekLast();
+        if (last != null && last.effect == label) {
+            final EffectTransactor transactor = new EffectTransactor(last, parent, this.effect, this);
+            this.effect = last;
+            return transactor;
+        }
+        return this.pushEffect(new ResultingTransactionBySideEffect(label), parent);
+    }
+
+    /**
+     * Forgets the change as the latest one at its position, if it still is. A change that is logged ahead of its block
+     * write but never made must not become the cause of later neighbor notifications from there.
+     *
+     * @param change The change that was not made
+     */
+    public void forgetLatestChange(final ChangeBlock change) {
+        this.latestChanges.remove(new Position(change.original.world(), change.original.getBlockPos()), change);
     }
 
     @SuppressWarnings("DeprecatedIsStillUsed")

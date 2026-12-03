@@ -47,14 +47,6 @@ import java.util.StringJoiner;
 public final class ReflectionUtil {
 
     public static final Marker REFLECTION_SCANNING = MarkerManager.getMarker("REFLECTION_SCANNING");
-    private static final Class<?>[] NEIGHBOR_CHANGED_METHOD_ARGS = {
-        BlockState.class,
-        Level.class,
-        BlockPos.class,
-        Block.class,
-        BlockPos.class,
-        boolean.class
-    };
     private static final Class<?>[] ENTITY_INSIDE_METHOD_ARGS = {
         BlockState.class,
         Level.class,
@@ -70,16 +62,6 @@ public final class ReflectionUtil {
     private static final Class<?>[] PLAYER_TOUCH_METHOD_ARGS= {
         Player.class
     };
-
-    public static boolean isNeighborChangedDeclared(final Class<?> targetClass) {
-        return ReflectionUtil.doesMethodExist(
-            targetClass,
-            Block.class,
-            "neighborChanged",
-            ReflectionUtil.NEIGHBOR_CHANGED_METHOD_ARGS,
-            void.class
-        );
-    }
 
     public static boolean isEntityInsideDeclared(final Class<?> targetClass) {
         return ReflectionUtil.doesMethodExist(

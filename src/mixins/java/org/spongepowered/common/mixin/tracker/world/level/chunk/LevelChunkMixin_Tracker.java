@@ -24,6 +24,11 @@
  */
 package org.spongepowered.common.mixin.tracker.world.level.chunk;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -32,7 +37,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.ticks.LevelChunkTicks;
-import org.apache.logging.log4j.Level;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -43,11 +47,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import org.spongepowered.common.block.SpongeBlockSnapshot;
 import org.spongepowered.common.bridge.CreatorTrackedBridge;
-import org.spongepowered.common.bridge.world.level.LevelBridge;
-import org.spongepowered.common.bridge.world.level.block.state.BlockStateBridge;
 import org.spongepowered.common.bridge.world.level.chunk.ActiveChunkReferantBridge;
 import org.spongepowered.common.bridge.world.level.chunk.LevelChunkBridge;
 import org.spongepowered.common.bridge.world.level.chunk.TrackedLevelChunkBridge;
@@ -55,18 +55,13 @@ import org.spongepowered.common.entity.PlayerTracker;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhasePrinter;
 import org.spongepowered.common.event.tracking.PhaseTracker;
-import org.spongepowered.common.event.tracking.TrackingUtil;
-import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.ChunkPipeline;
+import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
+import org.spongepowered.common.event.tracking.context.transaction.block.BlockChangeFrame;
+import org.spongepowered.common.event.tracking.context.transaction.effect.BlockAddedEffect;
+import org.spongepowered.common.event.tracking.context.transaction.effect.OldBlockOnReplaceEffect;
 import org.spongepowered.common.event.tracking.phase.generation.ChunkLoadContext;
 import org.spongepowered.common.event.tracking.phase.generation.GenerationPhase;
-import org.spongepowered.common.util.PrettyPrinter;
-import org.spongepowered.common.world.BlockChange;
-import org.spongepowered.common.world.SpongeBlockChangeFlag;
 
-import java.lang.ref.WeakReference;
-import java.util.Objects;
-import java.util.Optional;
 
 
 @Mixin(LevelChunk.class)
@@ -79,88 +74,135 @@ public abstract class LevelChunkMixin_Tracker extends ChunkAccessMixin_Tracker i
     // @formatter:on
     private @MonotonicNonNull PhaseContext<@NonNull ?> tracker$postProcessContext = null;
 
-    @Inject(method = "setBlockState", at = @At("HEAD"), cancellable = true)
-    private void tracker$sanityCheckServerWorldSetBlockState(final BlockPos pos, final BlockState state, final boolean isMoving,
-        final CallbackInfoReturnable<BlockState> cir
+    /**
+     * Logs the change that a Level#setBlock call makes, right after its write into the chunk section and before any
+     * of the side effects that vanilla runs after the write. The block entity is read before the write, since reading
+     * it can promote pending block entity data, which builds the block entity from the state that is there.
+     *
+     * <p>A write that no open frame asked for, such as a mod writing into the chunk directly, runs as vanilla code and
+     * is not logged.</p>
+     */
+    @WrapOperation(
+        method = "setBlockState",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/chunk/LevelChunkSection;setBlockState(IIILnet/minecraft/world/level/block/state/BlockState;)Lnet/minecraft/world/level/block/state/BlockState;"
+        )
+    )
+    private BlockState tracker$logChangeAfterSectionWrite(
+        final LevelChunkSection section,
+        final int x,
+        final int y,
+        final int z,
+        final BlockState state,
+        final Operation<BlockState> original,
+        final BlockPos pos,
+        @Share("frame") final LocalRef<@Nullable BlockChangeFrame> frameRef
     ) {
-        if (!((LevelBridge) this.level).bridge$isFake()) {
-            new PrettyPrinter(80).add("Illegal Direct Chunk Access")
-                .hr()
-                .add(new IllegalAccessException("No one should be accessing Chunk.setBlock in a ServerWorld's environment"))
-                .log(PhaseTracker.LOGGER, Level.WARN);
-            cir.setReturnValue(null);
+        final @Nullable BlockChangeFrame frame = BlockChangeFrame.claim(
+            PhaseTracker.SERVER,
+            (LevelChunk) (Object) this,
+            pos,
+            state
+        );
+        if (frame == null) {
+            return original.call(section, x, y, z, state);
+        }
+        frameRef.set(frame);
+        final @Nullable BlockEntity existing = frame.records()
+            ? this.shadow$getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK)
+            : null;
+        final BlockState old = original.call(section, x, y, z, state);
+        if (old != state) {
+            frame.written((ServerLevel) this.level, old, existing);
+        }
+        return old;
+    }
+
+    // Skips the sky light source update and the light check when the change was made without lighting updates
+    @ModifyExpressionValue(
+        method = "setBlockState",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/lighting/LightEngine;hasDifferentLightProperties(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;)Z"
+        )
+    )
+    private boolean tracker$skipLightingUpdates(
+        final boolean differs,
+        @Share("frame") final LocalRef<@Nullable BlockChangeFrame> frameRef
+    ) {
+        final @Nullable BlockChangeFrame frame = frameRef.get();
+        return differs && (frame == null || frame.flag().updateLighting());
+    }
+
+    /**
+     * Runs the old state's onRemove as a side effect of the logged change, so that whatever it does, such as dropping
+     * a container's items or breaking an attached block, is logged as a child of the change. A change made without
+     * block destruction skips onRemove, but still removes a block entity that does not belong to the new block.
+     */
+    @WrapOperation(
+        method = "setBlockState",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/block/state/BlockState;onRemove(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Z)V"
+        )
+    )
+    private void tracker$scopeOnRemove(
+        final BlockState oldState,
+        final net.minecraft.world.level.Level level,
+        final BlockPos pos,
+        final BlockState newState,
+        final boolean movedByPiston,
+        final Operation<Void> original,
+        @Share("frame") final LocalRef<@Nullable BlockChangeFrame> frameRef
+    ) {
+        final @Nullable BlockChangeFrame frame = frameRef.get();
+        if (frame == null) {
+            original.call(oldState, level, pos, newState, movedByPiston);
+            return;
+        }
+        if (!frame.flag().performBlockDestruction()) {
+            if (oldState.hasBlockEntity() && !oldState.is(newState.getBlock())) {
+                level.removeBlockEntity(pos);
+            }
+            return;
+        }
+        try (final @Nullable EffectTransactor ignored = frame.scope(OldBlockOnReplaceEffect.getInstance())) {
+            original.call(oldState, level, pos, newState, movedByPiston);
         }
     }
 
     /**
-     * Technically a full overwrite for {@link LevelChunk#setBlockState(BlockPos, BlockState, boolean)}
-     * and due to Sponge's hijacking of {@link ServerLevel#setBlock(BlockPos, BlockState, int)},
-     * it needs to be able to record transactions when necessary. This implementation allows for us to
-     * further specify the types of transactions and what proxies are needing to set up where.
-     *
-     * @param pos The position changing
-     * @param newState The new state
-     * @param currentState The current state - passed in from either chunk or world
-     * @param flag The sponge change flag, converted from an int to a proper struct
-     * @return The changed block state if not null
-     * @author gabizou - January 13th, 2020 - Minecraft 1.14.3
+     * Runs the new state's onPlace as a side effect of the logged change, so that what it changes in turn is logged
+     * as a child of the change. A change made without block physics skips onPlace.
      */
-    @Override
-    @NonNull
-    public ChunkPipeline bridge$createChunkPipeline(final BlockPos pos, final BlockState newState, final BlockState currentState,
-            final SpongeBlockChangeFlag flag, final int limit) {
-        final boolean isFake = ((LevelBridge) this.level).bridge$isFake();
-        if (isFake) {
-            throw new IllegalStateException("Cannot call ChunkBridge.bridge$buildChunkPipeline in non-Server managed worlds");
+    @WrapOperation(
+        method = "setBlockState",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/block/state/BlockState;onPlace(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Z)V"
+        )
+    )
+    private void tracker$scopeOnPlace(
+        final BlockState newState,
+        final net.minecraft.world.level.Level level,
+        final BlockPos pos,
+        final BlockState oldState,
+        final boolean movedByPiston,
+        final Operation<Void> original,
+        @Share("frame") final LocalRef<@Nullable BlockChangeFrame> frameRef
+    ) {
+        final @Nullable BlockChangeFrame frame = frameRef.get();
+        if (frame == null) {
+            original.call(newState, level, pos, oldState, movedByPiston);
+            return;
         }
-        // int var4 = var1.getY();
-        // LevelChunkSection var6 = this.sections[var5];
-        // int i = pos.getX() & 15;
-        final int xPos = pos.getX() & 15;
-        // int j = pos.getY();
-        final int yPos = pos.getY();
-        // int k = pos.getZ() & 15;
-        final int zPos = pos.getZ() & 15;
-        final int sectionIndex = ((LevelChunk) (Object) this).getSectionIndex(yPos);
-        // Sponge - get the moving flag from our flag construct
-        final LevelChunkSection chunksection = this.shadow$getSection(this.getSectionIndex(yPos));
-        final var isEmpty = chunksection.hasOnlyAir();
-        if (isEmpty && newState.isAir()) {
-            return ChunkPipeline.nullReturn((LevelChunk) (Object) this, (ServerLevel) this.level);
+        if (!frame.flag().performBlockPhysics()) {
+            return;
         }
-
-        // Sponge Start - Build out the BlockTransaction
-        final PhaseContext<@NonNull ?> context = PhaseTracker.getInstance().getPhaseContext();
-        final @Nullable BlockEntity existing = this.shadow$getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK);
-        // Build a transaction maybe?
-        final WeakReference<ServerLevel> ref = new WeakReference<>((ServerLevel) this.level);
-        final SpongeBlockSnapshot snapshot = TrackingUtil.createPooledSnapshot(currentState, pos, flag, limit, existing,
-            () -> Objects.requireNonNull(ref.get(), "ServerWorld dereferenced"),
-            Optional::empty, Optional::empty
-        );
-
-        // Pulled up from below
-        final ChangeBlock transaction = context.createTransaction(snapshot, newState, flag);
-
-        snapshot.blockChange = context.associateBlockChangeWithSnapshot(
-            newState,
-            currentState
-        );
-        if (((BlockStateBridge) snapshot.state()).bridge$hasTileEntity()
-            && (snapshot.blockChange == BlockChange.BREAK || snapshot.blockChange == BlockChange.MODIFY)) {
-            transaction.queuedRemoval = existing;
+        try (final @Nullable EffectTransactor ignored = frame.scope(BlockAddedEffect.getInstance())) {
+            original.call(newState, level, pos, oldState, movedByPiston);
         }
-
-        final ChunkPipeline.Builder builder = ChunkPipeline.builder()
-            .kickOff(transaction)
-            .chunk((LevelChunk) (Object) this)
-            .chunkSection(chunksection)
-            .world((ServerLevel) this.level);
-
-        // Populate the effects
-        transaction.populateChunkEffects(builder);
-
-        return builder.build();
     }
 
     @Inject(method = "postProcessGeneration", at = @At("HEAD"))

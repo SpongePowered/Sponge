@@ -68,6 +68,11 @@ public interface NeighborUpdaterMixin_Tracker {
         }
 
         final PhaseContext<@NonNull ?> peek = PhaseTracker.getInstance().getPhaseContext();
+        // A context that logs no block changes has nothing to log the notification into, and the empty context throws
+        if (!peek.recordsBlockChanges()) {
+            original.call(targetState, level, targetPos, fromBlock, fromPos, movement);
+            return;
+        }
         final var targetChunk = serverLevel.getChunkAt(targetPos);
         final Supplier<ServerLevel> worldSupplier = VolumeStreamUtils.createWeaklyReferencedSupplier(serverLevel, "ServerWorld");
         final net.minecraft.world.level.block.entity.@Nullable BlockEntity existingTile = targetChunk.getBlockEntity(

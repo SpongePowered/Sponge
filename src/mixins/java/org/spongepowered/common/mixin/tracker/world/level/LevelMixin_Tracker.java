@@ -24,16 +24,25 @@
  */
 package org.spongepowered.common.mixin.tracker.world.level;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -45,7 +54,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.common.bridge.world.level.LevelBridge;
 import org.spongepowered.common.event.ShouldFire;
 import org.spongepowered.common.event.SpongeCommonEventFactory;
+import org.spongepowered.common.event.tracking.BlockChangeFlagManager;
+import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
+import org.spongepowered.common.event.tracking.context.transaction.block.BlockChangeFrame;
+import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
+import org.spongepowered.common.util.Constants;
 
 import java.util.List;
 import java.util.function.Predicate;
@@ -57,15 +71,9 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
     @Shadow @Final public RandomSource random;
 
     @Shadow public abstract LevelChunk shadow$getChunkAt(BlockPos pos);
-    @Override
-    @Shadow public boolean setBlock(final BlockPos pos, final BlockState state, final int flags, final int limit) { throw new IllegalStateException("Untransformed shadow!"); }
-    @Shadow public void shadow$removeBlockEntity(final BlockPos pos) { } // shadowed
     @Shadow @Nullable public abstract BlockEntity shadow$getBlockEntity(BlockPos pos);
-    @Shadow public void shadow$setBlockEntity(final BlockEntity tileEntity) { } // Shadowed
     @Shadow public abstract BlockState shadow$getBlockState(BlockPos pos);
     @Shadow public abstract boolean shadow$isDebug();
-    @Override
-    @Shadow public boolean destroyBlock(final BlockPos p_241212_1_, final boolean p_241212_2_, @Nullable final Entity p_241212_3_, final int p_241212_4_) { throw new IllegalStateException("Untransformed shadow!"); }
     @Shadow public abstract FluidState shadow$getFluidState(BlockPos p_204610_1_);
     // @formatter:on
 
@@ -93,4 +101,204 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
         }
     }
 
+
+    /**
+     * Opens the frame of this Level#setBlock call around its write into the chunk, so that the chunk can log the
+     * change and scope its side effects with the flags of this call. The frame is shared with the world side hooks
+     * of the same call, and the tracker's slot goes back to the enclosing frame once the write returns, since the
+     * side effects of the write nest block changes of their own.
+     *
+     * <p>A change that is not logged and has none of Sponge's own flags runs without a frame, as vanilla code.</p>
+     */
+    @WrapOperation(
+        method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/chunk/LevelChunk;setBlockState(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Z)Lnet/minecraft/world/level/block/state/BlockState;"
+        )
+    )
+    private @Nullable BlockState tracker$openBlockChangeFrame(
+        final LevelChunk chunk,
+        final BlockPos pos,
+        final BlockState state,
+        final boolean movedByPiston,
+        final Operation<BlockState> original,
+        final BlockPos setPos,
+        final BlockState setState,
+        final int flags,
+        final int limit,
+        @Share(namespace = "sponge", value = "frame") final LocalRef<@Nullable BlockChangeFrame> frameRef
+    ) {
+        if (this.bridge$isFake()) {
+            return original.call(chunk, pos, state, movedByPiston);
+        }
+        final PhaseTracker tracker = PhaseTracker.SERVER;
+        if (!tracker.onSidedThread()) {
+            throw new UnsupportedOperationException(
+                "Cannot perform a tracked Block Change on a ServerWorld while not on the main thread!"
+            );
+        }
+        final PhaseContext<@NonNull ?> context = tracker.getPhaseContext();
+        final boolean records = context.recordsBlockChanges();
+        if (!records && (flags & Constants.BlockChangeFlags.SPONGE_ONLY) == 0) {
+            return original.call(chunk, pos, state, movedByPiston);
+        }
+        final BlockChangeFrame frame = new BlockChangeFrame(
+            chunk,
+            pos,
+            state,
+            BlockChangeFlagManager.fromNativeInt(flags),
+            limit,
+            records ? context : null,
+            tracker.takeAdoptableChange(pos, state)
+        );
+        frameRef.set(frame);
+        final @Nullable BlockChangeFrame enclosing = tracker.swapBlockChangeFrame(frame);
+        try {
+            return original.call(chunk, pos, state, movedByPiston);
+        } finally {
+            tracker.swapBlockChangeFrame(enclosing);
+        }
+    }
+
+    /**
+     * Logs the change of a destroyed block before its drops, so that the drops are logged as its children while the
+     * block and its block entity are still in the world, the way vanilla computes them. The Level#setBlock call that
+     * removes the block afterwards adopts the change instead of logging another one.
+     */
+    @WrapOperation(
+        method = "destroyBlock",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/block/Block;dropResources(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/entity/BlockEntity;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/item/ItemStack;)V"
+        )
+    )
+    private void tracker$logBreakBeforeDrops(
+        final BlockState state,
+        final Level level,
+        final BlockPos pos,
+        final @Nullable BlockEntity blockEntity,
+        final @Nullable Entity breaker,
+        final ItemStack tool,
+        final Operation<Void> original,
+        @Local(argsOnly = true) final int limit,
+        @Share("breakChange") final LocalRef<@Nullable ChangeBlock> pending
+    ) {
+        if (!this.bridge$isFake() && PhaseTracker.SERVER.onSidedThread()) {
+            final PhaseContext<@NonNull ?> context = PhaseTracker.SERVER.getPhaseContext();
+            final BlockState replacement = level.getFluidState(pos).createLegacyBlock();
+            if (context.recordsBlockChanges() && replacement != state) {
+                pending.set(ChangeBlock.logPending(
+                    context,
+                    (ServerLevel) level,
+                    pos,
+                    state,
+                    replacement,
+                    BlockChangeFlagManager.fromNativeInt(Block.UPDATE_ALL),
+                    limit,
+                    blockEntity
+                ));
+            }
+        }
+        original.call(state, level, pos, blockEntity, breaker, tool);
+    }
+
+    /**
+     * Offers the change logged before the drops to the Level#setBlock call that removes the destroyed block. When
+     * that call does not make the write the change was logged for, the change is demoted, so it neither shows in an
+     * event nor names itself as the cause of later neighbor notifications.
+     */
+    @WrapOperation(
+        method = "destroyBlock",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/Level;setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z"
+        )
+    )
+    private boolean tracker$adoptBreak(
+        final Level level,
+        final BlockPos pos,
+        final BlockState state,
+        final int flags,
+        final int limit,
+        final Operation<Boolean> original,
+        @Share("breakChange") final LocalRef<@Nullable ChangeBlock> pending
+    ) {
+        final @Nullable ChangeBlock change = pending.get();
+        if (change == null) {
+            return original.call(level, pos, state, flags, limit);
+        }
+        final PhaseTracker tracker = PhaseTracker.SERVER;
+        final @Nullable ChangeBlock enclosing = tracker.swapAdoptableChange(change);
+        try {
+            return original.call(level, pos, state, flags, limit);
+        } finally {
+            tracker.swapAdoptableChange(enclosing);
+            if (change.isPendingAdoption()) {
+                change.demote();
+                tracker.getPhaseContext().getTransactor().forgetLatestChange(change);
+            }
+        }
+    }
+
+    /**
+     * Logs the removal of a block entity before vanilla removes it from its chunk. A removal that a block change
+     * causes is absorbed by that change, and any other removal is logged as a transaction of its own.
+     */
+    @WrapOperation(
+        method = "removeBlockEntity",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/chunk/LevelChunk;removeBlockEntity(Lnet/minecraft/core/BlockPos;)V"
+        )
+    )
+    private void tracker$logBlockEntityRemoval(
+        final LevelChunk chunk,
+        final BlockPos pos,
+        final Operation<Void> original
+    ) {
+        if (!this.bridge$isFake() && PhaseTracker.SERVER.onSidedThread()) {
+            final PhaseContext<@NonNull ?> context = PhaseTracker.SERVER.getPhaseContext();
+            final @Nullable BlockEntity blockEntity = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK);
+            if (blockEntity != null && context.recordsBlockChanges()) {
+                context.getTransactor().logTileRemoval(blockEntity, () -> (ServerLevel) (Object) this);
+            }
+        }
+        original.call(chunk, pos);
+    }
+
+    /**
+     * Logs a block entity that replaces the one at its position before vanilla adds it to its chunk, such as the
+     * block entity of a block that a piston has finished moving.
+     */
+    @WrapOperation(
+        method = "setBlockEntity",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/chunk/LevelChunk;addAndRegisterBlockEntity(Lnet/minecraft/world/level/block/entity/BlockEntity;)V"
+        )
+    )
+    private void tracker$logBlockEntityReplacement(
+        final LevelChunk chunk,
+        final BlockEntity proposed,
+        final Operation<Void> original
+    ) {
+        if (!this.bridge$isFake() && PhaseTracker.SERVER.onSidedThread()) {
+            final PhaseContext<@NonNull ?> context = PhaseTracker.SERVER.getPhaseContext();
+            if (context.doesBlockEventTracking() && context.recordsBlockChanges()) {
+                // The snapshot of the proposed block entity is taken while logging, so it needs its level first
+                if (proposed.getLevel() != (Object) this) {
+                    proposed.setLevel((Level) (Object) this);
+                }
+                final BlockPos pos = proposed.getBlockPos().immutable();
+                context.getTransactor().logTileReplacement(
+                    pos,
+                    chunk.getBlockEntity(pos),
+                    proposed,
+                    () -> (ServerLevel) (Object) this
+                );
+            }
+        }
+        original.call(chunk, proposed);
+    }
 }

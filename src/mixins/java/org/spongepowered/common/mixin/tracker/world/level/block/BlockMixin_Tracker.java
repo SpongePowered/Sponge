@@ -51,13 +51,7 @@ import org.spongepowered.common.util.ReflectionUtil;
 @Mixin(Block.class)
 public abstract class BlockMixin_Tracker implements TrackableBlockBridge, RegistryBackedTrackableBridge<Block> {
 
-    private final boolean tracker$hasNeighborLogicOverridden = ReflectionUtil.isNeighborChangedDeclared(this.getClass());
     private final boolean tracker$hasEntityInsideLogicOverridden = ReflectionUtil.isEntityInsideDeclared(this.getClass());
-
-    @Override
-    public boolean bridge$overridesNeighborNotificationLogic() {
-        return this.tracker$hasNeighborLogicOverridden;
-    }
 
     @Override
     public boolean bridge$hasEntityInsideLogic() {

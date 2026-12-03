@@ -1015,6 +1015,11 @@ public final class Constants {
         public static final int PHYSICS_MASK =    1 << 31; // Sponge Added mask, because vanilla doesn't support it yet
         public static final int PATHFINDING_UPDATES = 1 << 30; // Sponge Added mask, because vanilla doesn't allow bypassing notifications to ai pathfinders
         public static final int PERFORM_BLOCK_DESTRUCTION =    1 << 29; // Sponge Added mask, because vanilla doesn't support it yet
+        // The bits that vanilla does not read, so a block change with any of them needs Sponge to skip part of it
+        public static final int SPONGE_ONLY = Constants.BlockChangeFlags.LIGHTING_UPDATES
+            | Constants.BlockChangeFlags.PHYSICS_MASK
+            | Constants.BlockChangeFlags.PATHFINDING_UPDATES
+            | Constants.BlockChangeFlags.PERFORM_BLOCK_DESTRUCTION;
         public static final int MASK = Constants.BlockChangeFlags.BLOCK_UPDATED
             | Constants.BlockChangeFlags.NOTIFY_CLIENTS
             | Constants.BlockChangeFlags.IGNORE_RENDER

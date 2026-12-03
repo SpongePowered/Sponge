@@ -6,7 +6,9 @@
   "mixins": [
       "server.level.ServerPlayerGameModeMixin_Neo_Tracker",
       "world.item.BoneMealItemMixin_Neo_Tracker",
+      "world.level.LevelMixin_Neo_Tracker",
       "world.level.block.BlockMixin_Neo_Tracker",
-      "world.level.block.state.BlockBehaviorMixin_Neo_Tracker"
+      "world.level.block.state.BlockBehaviorMixin_Neo_Tracker",
+      "world.level.chunk.LevelChunkMixin_Neo_Tracker"
   ]
 }

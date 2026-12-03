@@ -24,6 +24,8 @@
  */
 package org.spongepowered.common.event.tracking.context.transaction.block;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -32,27 +34,21 @@ import org.checkerframework.framework.qual.DefaultQualifier;
 import org.spongepowered.api.event.CauseStackManager;
 import org.spongepowered.api.event.block.ChangeBlockEvent;
 import org.spongepowered.common.block.SpongeBlockSnapshot;
+import org.spongepowered.common.bridge.world.level.block.state.BlockStateBridge;
 import org.spongepowered.common.event.tracking.BlockChangeFlagManager;
 import org.spongepowered.common.event.tracking.PhaseContext;
+import org.spongepowered.common.event.tracking.TrackingUtil;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
 import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.BlockAddedEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.CheckBlockPostPlacementIsSameEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.ChunkChangeCompleteEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.OldBlockOnReplaceEffect;
 import org.spongepowered.common.event.tracking.context.transaction.effect.PrepareBlockDrops;
-import org.spongepowered.common.event.tracking.context.transaction.effect.SetBlockToChunkSectionEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateChunkLightManagerEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateHeightMapEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateLightSideEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateOrCreateNewTileEntityPostPlacementEffect;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.ChunkPipeline;
 import org.spongepowered.common.util.Constants;
 import org.spongepowered.common.util.PrettyPrinter;
 import org.spongepowered.common.world.BlockChange;
 import org.spongepowered.common.world.SpongeBlockChangeFlag;
 
+import java.lang.ref.WeakReference;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.StringJoiner;
 import java.util.function.BiConsumer;
@@ -61,11 +57,116 @@ import java.util.function.BiConsumer;
 public final class ChangeBlock extends BlockEventBasedTransaction {
 
     public final SpongeBlockSnapshot original;
-    final int originalOpacity;
     final BlockState newState;
     final SpongeBlockChangeFlag blockChangeFlag;
     @Nullable public BlockEntity queuedRemoval;
     @Nullable public BlockEntity queuedAdd;
+    // Logged ahead of its block write, such as a destroyed block's change before its drops, and not yet adopted by it
+    private boolean pendingAdoption;
+    // Logged ahead of a block write that never came, so it neither shows in events nor restores anything
+    private boolean demoted;
+
+    /**
+     * Logs a block change that has just been written into a chunk section. The snapshot keeps the replaced state and
+     * the block entity that was there before the write, with its data, since onRemove and the block entity updates
+     * that follow the write may change or remove it.
+     *
+     * @param context The context to log the change in
+     * @param level The level that the block is in
+     * @param pos The position of the block
+     * @param oldState The state that the write replaced
+     * @param newState The state that the write put there
+     * @param flag The flags that the change was made with
+     * @param limit The recursion limit that the change was made with
+     * @param existing The block entity that was there before the write
+     * @return The logged change
+     */
+    public static ChangeBlock log(
+        final PhaseContext<@NonNull ?> context,
+        final ServerLevel level,
+        final BlockPos pos,
+        final BlockState oldState,
+        final BlockState newState,
+        final SpongeBlockChangeFlag flag,
+        final int limit,
+        final @Nullable BlockEntity existing
+    ) {
+        final WeakReference<ServerLevel> ref = new WeakReference<>(level);
+        final SpongeBlockSnapshot snapshot = TrackingUtil.createPooledSnapshot(
+            oldState,
+            pos,
+            flag,
+            limit,
+            existing,
+            () -> Objects.requireNonNull(ref.get(), "ServerWorld dereferenced"),
+            Optional::empty,
+            Optional::empty
+        );
+        final ChangeBlock transaction = context.createTransaction(snapshot, newState, flag);
+        snapshot.blockChange = context.associateBlockChangeWithSnapshot(newState, oldState);
+        if (((BlockStateBridge) snapshot.state()).bridge$hasTileEntity()
+            && (snapshot.blockChange == BlockChange.BREAK || snapshot.blockChange == BlockChange.MODIFY)
+        ) {
+            transaction.queuedRemoval = existing;
+        }
+        return transaction;
+    }
+
+    /**
+     * Logs a block change before its block is written, so that what happens first, such as the drops of a destroyed
+     * block, is logged as part of it. The nested Level#setBlock that makes the write adopts the change instead of
+     * logging another one, and a change that is never adopted is demoted.
+     *
+     * @return The logged change, waiting to be adopted
+     */
+    public static ChangeBlock logPending(
+        final PhaseContext<@NonNull ?> context,
+        final ServerLevel level,
+        final BlockPos pos,
+        final BlockState oldState,
+        final BlockState newState,
+        final SpongeBlockChangeFlag flag,
+        final int limit,
+        final @Nullable BlockEntity existing
+    ) {
+        final ChangeBlock change = ChangeBlock.log(context, level, pos, oldState, newState, flag, limit, existing);
+        change.pendingAdoption = true;
+        return change;
+    }
+
+    /**
+     * Adopts this change for a block write that replaced the old state with the new one, which is the write it was
+     * logged ahead of.
+     *
+     * @param oldState The state that the write replaced
+     * @param newState The state that the write put there
+     * @return True if this change was waiting for exactly that write
+     */
+    public boolean adopt(final BlockState oldState, final BlockState newState) {
+        if (!this.pendingAdoption || this.originalState != oldState || this.newState != newState) {
+            return false;
+        }
+        this.pendingAdoption = false;
+        return true;
+    }
+
+    /**
+     * Gets whether this change was logged ahead of its block write and is still waiting for it.
+     *
+     * @return True if no block write has adopted this change yet
+     */
+    public boolean isPendingAdoption() {
+        return this.pendingAdoption;
+    }
+
+    /**
+     * Demotes this change, which was logged ahead of a block write that did not happen. It keeps the children that
+     * were logged under it, but shows in no event and restores nothing.
+     */
+    public void demote() {
+        this.pendingAdoption = false;
+        this.demoted = true;
+    }
 
     public ChangeBlock(
         final SpongeBlockSnapshot attachedSnapshot, final BlockState newState,
@@ -75,7 +176,6 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
         this.original = attachedSnapshot;
         this.newState = newState;
         this.blockChangeFlag = blockChange;
-        this.originalOpacity = this.originalState.getLightBlock(this.original.getServerWorld().get(), this.affectedPosition);
     }
 
     public BlockState getNewState() {
@@ -86,25 +186,11 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
         return this.blockChangeFlag;
     }
 
-    public void populateChunkEffects(final ChunkPipeline.Builder builder) {
-
-        builder.addEffect(SetBlockToChunkSectionEffect.getInstance());
-        builder.addEffect(UpdateHeightMapEffect.getInstance());
-        builder.addEffect(UpdateChunkLightManagerEffect.getInstance());
-        builder.addEffect(UpdateLightSideEffect.getInstance());
-        builder.addEffect(OldBlockOnReplaceEffect.getInstance());
-        builder.addEffect(CheckBlockPostPlacementIsSameEffect.getInstance());
-        builder.addEffect(BlockAddedEffect.getInstance());
-        builder.addEffect(UpdateOrCreateNewTileEntityPostPlacementEffect.getInstance());
-        builder.addEffect(ChunkChangeCompleteEffect.getInstance());
-    }
-
     @Override
     public String toString() {
         return new StringJoiner(", ", ChangeBlock.class.getSimpleName() + "[", "]")
             .add("affectedPosition=" + this.affectedPosition)
             .add("originalState=" + this.originalState)
-            .add("originalOpacity=" + this.originalOpacity)
             .add("newState=" + this.newState)
             .add("blockChangeFlag=" + this.blockChangeFlag)
             .add("queuedRemoval=" + this.queuedRemoval)
@@ -158,7 +244,15 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
 
     @Override
     public void restore(PhaseContext<?> context, ChangeBlockEvent.All event) {
+        if (this.demoted) {
+            return;
+        }
         this.original.restore(true, BlockChangeFlagManager.fromNativeInt(Constants.BlockChangeFlags.FORCED_RESTORE));
+    }
+
+    @Override
+    protected boolean actualBlockTransaction() {
+        return !this.demoted;
     }
 
     @Override

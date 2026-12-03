@@ -41,9 +41,7 @@ import org.spongepowered.common.bridge.world.level.LevelBridge;
 import org.spongepowered.common.bridge.world.level.block.state.BlockStateBridge;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.WorldPipeline;
 
-import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -57,8 +55,6 @@ public interface TrackedWorldBridge {
 
     net.minecraft.world.level.Explosion tracker$triggerInternalExplosion(Explosion explosion, Function<? super net.minecraft.world.level.Explosion,
         ? extends PhaseContext<?>> contextCreator);
-
-    Optional<WorldPipeline.Builder> bridge$startBlockChange(BlockPos pos, BlockState state, int rawFlags);
 
     /**
      * Delegates to the {@link ServerLevel} to perform the lookup for a {@link LevelChunk}

@@ -52,6 +52,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.lighting.LightEngine;
 import net.minecraft.world.phys.AABB;
+import org.spongepowered.api.Platform;
+import org.spongepowered.api.Sponge;
 import org.spongepowered.api.data.Keys;
 import org.spongepowered.api.entity.explosive.fused.PrimedTNT;
 import org.spongepowered.common.test.gametest.BlockChangeTrace;
@@ -369,7 +371,7 @@ public final class VanillaBlockChangeGameTests {
             .light(light)
             .onRemove(old, stone, false)
             .outputSignal(Blocks.CHEST)
-            .removeBlockEntity()
+            .removeBlockEntity(Blocks.STONE)
             .onPlace(stone, old, false)
             .setBlocksDirty()
             .sendBlockUpdated(change, Block.UPDATE_ALL)
@@ -411,7 +413,7 @@ public final class VanillaBlockChangeGameTests {
             .sectionStatus(change)
             .light(light)
             .onRemove(shulker, air, false)
-            .removeBlockEntity()
+            .removeBlockEntity(Blocks.AIR)
             .outputSignal(Blocks.SHULKER_BOX)
             .onPlace(air, shulker, false)
             .setBlocksDirty()
@@ -810,9 +812,15 @@ public final class VanillaBlockChangeGameTests {
             return this;
         }
 
-        /** Adds the removal of a block entity from the chunk, as Level#removeBlockEntity makes it */
-        Calls removeBlockEntity() {
+        /**
+         * Adds the removal of a block entity from the chunk, as Level#removeBlockEntity makes it. Forge and NeoForge
+         * patch that method to update the comparators around the position afterwards, with the block now there.
+         */
+        Calls removeBlockEntity(final Block now) {
             this.calls.add("chunk.removeBlockEntity");
+            if (!"spongevanilla".equals(Sponge.platform().container(Platform.Component.IMPLEMENTATION).metadata().id())) {
+                this.outputSignal(now);
+            }
             return this;
         }
 

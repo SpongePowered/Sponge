@@ -26,59 +26,129 @@ package org.spongepowered.common.mixin.tracker.world.level;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.common.bridge.world.TrackedWorldBridge;
 import org.spongepowered.common.event.tracking.BlockChangeFlagManager;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
-import org.spongepowered.common.event.tracking.context.transaction.effect.AddBlockLootDropsEffect;
+import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
+import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
+import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.context.transaction.effect.ExplodeBlockEffect;
 import org.spongepowered.common.event.tracking.context.transaction.effect.SpawnDestructBlocksEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.WorldBlockChangeCompleteEffect;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.WorldPipeline;
 import org.spongepowered.common.util.Constants;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.BiConsumer;
 
 @Mixin(Explosion.class)
 public abstract class ExplosionMixin_Tracker {
 
-    @WrapOperation(method = "finalizeExplosion", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/block/Block;popResource(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/item/ItemStack;)V"))
-    private void tracker$onPopResource(final Level level, final BlockPos pos, final ItemStack item, final Operation<Void> original) {
-        if (level.isClientSide) {
-            original.call(level, pos, item);
-        }
-        // else: This is built into the SpawnDestructBlocksEffect
-    }
-
-    @WrapOperation(method = "finalizeExplosion", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/block/state/BlockState;onExplosionHit(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/Explosion;Ljava/util/function/BiConsumer;)V"))
-    private void tracker$onExplosionHit(final BlockState block, final Level level, final BlockPos pos, final Explosion explosion, final BiConsumer<ItemStack, BlockPos> dropConsumer, final Operation<BlockState> original) {
-        if (level.isClientSide || explosion.getBlockInteraction() == Explosion.BlockInteraction.TRIGGER_BLOCK) {
-            original.call(block, level, pos, explosion, dropConsumer);
+    /**
+     * Logs the change of each exploded block before vanilla breaks it, so that everything the block does while it
+     * explodes is logged as its child: the experience and entities from spawnAfterBreak, and what wasExploded does,
+     * such as priming TNT. Vanilla's own onExplosionHit decides whether the block drops and with which explosion
+     * radius, and its Level#setBlock call adopts the logged change instead of logging another one.
+     */
+    @WrapOperation(
+        method = "finalizeExplosion",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/block/state/BlockState;onExplosionHit(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/Explosion;Ljava/util/function/BiConsumer;)V"
+        )
+    )
+    private void tracker$logExplodedBlock(
+        final BlockState state,
+        final Level level,
+        final BlockPos pos,
+        final Explosion explosion,
+        final BiConsumer<ItemStack, BlockPos> dropConsumer,
+        final Operation<Void> original,
+        @Share("exploded") final LocalRef<@Nullable Map<BlockPos, ChangeBlock>> explodedRef
+    ) {
+        final PhaseTracker tracker = PhaseTracker.SERVER;
+        if (level.isClientSide
+            || state.isAir()
+            || explosion.getBlockInteraction() == Explosion.BlockInteraction.TRIGGER_BLOCK
+            || !tracker.onSidedThread()
+            || !tracker.getPhaseContext().recordsBlockChanges()
+        ) {
+            original.call(state, level, pos, explosion, dropConsumer);
             return;
         }
+        final PhaseContext<@NonNull ?> context = tracker.getPhaseContext();
+        final ChangeBlock change = ChangeBlock.logPending(
+            context,
+            (ServerLevel) level,
+            pos,
+            state,
+            Blocks.AIR.defaultBlockState(),
+            BlockChangeFlagManager.fromNativeInt(Block.UPDATE_ALL),
+            Constants.World.DEFAULT_BLOCK_CHANGE_LIMIT,
+            state.hasBlockEntity() ? level.getBlockEntity(pos) : null
+        );
+        @Nullable Map<BlockPos, ChangeBlock> exploded = explodedRef.get();
+        if (exploded == null) {
+            exploded = new HashMap<>();
+            explodedRef.set(exploded);
+        }
+        exploded.put(pos.immutable(), change);
+        final @Nullable ChangeBlock enclosing = tracker.swapAdoptableChange(change);
+        try (final EffectTransactor ignored = context.getTransactor().pushEffect(
+            new ResultingTransactionBySideEffect(ExplodeBlockEffect.getInstance()),
+            change
+        )) {
+            original.call(state, level, pos, explosion, dropConsumer);
+        } finally {
+            tracker.swapAdoptableChange(enclosing);
+            if (change.isPendingAdoption()) {
+                change.demote();
+                context.getTransactor().forgetLatestChange(change);
+            }
+        }
+    }
 
-        final PhaseContext<@NonNull ?> context = PhaseTracker.getInstance().getPhaseContext();
-        ((TrackedWorldBridge) level).bridge$startBlockChange(pos, Blocks.AIR.defaultBlockState(), 3)
-            .ifPresent(builder -> {
-                final WorldPipeline build = builder
-                    .addEffect(AddBlockLootDropsEffect.getInstance())
-                    .addEffect(ExplodeBlockEffect.getInstance())
-                    .addEffect(SpawnDestructBlocksEffect.getInstance())
-                    .addEffect(WorldBlockChangeCompleteEffect.getInstance())
-                    .build();
-                build.processEffects(context, block, Blocks.AIR.defaultBlockState(), pos,
-                    null,
-                    BlockChangeFlagManager.fromNativeInt(3),
-                    Constants.World.DEFAULT_BLOCK_CHANGE_LIMIT);
-            });
+    /**
+     * Logs the drops that vanilla pops after the explosion as children of the change at the position they pop at.
+     * Vanilla merges equal drops of several blocks into one stack at the position of the first of those blocks.
+     */
+    @WrapOperation(
+        method = "finalizeExplosion",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/block/Block;popResource(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/item/ItemStack;)V"
+        )
+    )
+    private void tracker$scopeExplosionDrops(
+        final Level level,
+        final BlockPos pos,
+        final ItemStack stack,
+        final Operation<Void> original,
+        @Share("exploded") final LocalRef<@Nullable Map<BlockPos, ChangeBlock>> explodedRef
+    ) {
+        final @Nullable Map<BlockPos, ChangeBlock> exploded = explodedRef.get();
+        final @Nullable ChangeBlock change = exploded == null ? null : exploded.get(pos);
+        if (change == null) {
+            original.call(level, pos, stack);
+            return;
+        }
+        try (final EffectTransactor ignored = PhaseTracker.SERVER.getPhaseContext()
+            .getTransactor()
+            .pushOrResumeEffect(SpawnDestructBlocksEffect.getInstance(), change)) {
+            original.call(level, pos, stack);
+        }
     }
 }

@@ -22,34 +22,36 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-package org.spongepowered.common.event.tracking.context.transaction.effect;
+package org.spongepowered.forge.mixin.tracker.world.level.chunk;
 
-import net.minecraft.world.level.block.state.BlockState;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.BlockPipeline;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.PipelineCursor;
-import org.spongepowered.common.world.SpongeBlockChangeFlag;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.common.bridge.world.level.LevelBridge;
 
-public final class ChunkChangeCompleteEffect implements ProcessingSideEffect {
+/**
+ * Keeps Forge's block snapshot capture from holding back onPlace in a chunk of a server level, since the capture
+ * stays off there and Sponge logs the change instead.
+ */
+@Mixin(LevelChunk.class)
+public abstract class LevelChunkMixin_Forge_Tracker {
 
-    private static final class Holder {
-        static final ChunkChangeCompleteEffect INSTANCE = new ChunkChangeCompleteEffect();
-    }
-    ChunkChangeCompleteEffect() {
-    }
+    // @formatter:off
+    @Shadow @Final Level level;
+    // @formatter:on
 
-    public static ChunkChangeCompleteEffect getInstance() {
-        return Holder.INSTANCE;
-    }
-
-    @Override
-    public EffectResult processSideEffect(final BlockPipeline pipeline, final PipelineCursor oldState, final BlockState newState,
-        final SpongeBlockChangeFlag flag, final int limit
-    ) {
-
-        final LevelChunk chunk = pipeline.getAffectedChunk();
-        // this.unsaved = true; // Vanilla, we'll just call the accessor available
-        chunk.setUnsaved(true);
-        return new EffectResult(oldState.state, true);
+    @ModifyExpressionValue(
+        method = "setBlockState",
+        at = @At(
+            value = "FIELD",
+            target = "Lnet/minecraft/world/level/Level;captureBlockSnapshots:Z"
+        )
+    )
+    private boolean forgeTracker$keepSnapshotCaptureOff(final boolean capturing) {
+        return capturing && ((LevelBridge) this.level).bridge$isFake();
     }
 }

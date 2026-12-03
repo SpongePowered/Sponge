@@ -27,7 +27,11 @@ package org.spongepowered.common.world;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.vehicle.MinecartTNT;
 import net.minecraft.world.level.Explosion.BlockInteraction;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.entity.explosive.Explosive;
@@ -157,7 +161,7 @@ public class SpongeExplosionBuilder implements Explosion.Builder {
         final Vector3d origin = this.location.position();
         final net.minecraft.world.level.Explosion explosion = new net.minecraft.world.level.Explosion((Level) world,
                 (Entity) this.sourceExplosive, null, null, origin.x(), origin.y(), origin.z(), this.radius,
-                this.canCauseFire, this.shouldBreakBlocks ? BlockInteraction.DESTROY : BlockInteraction.KEEP,
+                this.canCauseFire, this.blockInteraction((Level) world),
                 // TODO configurable explosion particles & sound?
                 ParticleTypes.EXPLOSION,
                 ParticleTypes.EXPLOSION_EMITTER,
@@ -169,5 +173,30 @@ public class SpongeExplosionBuilder implements Explosion.Builder {
         ((ExplosionBridge) explosion).bridge$setRandomness(this.randomness);
         ((ExplosionBridge) explosion).bridge$setKnockback(this.knockback);
         return (Explosion) explosion;
+    }
+
+    /**
+     * Gets how the explosion treats the blocks it breaks. An explosion of an entity decays its drops when vanilla's
+     * game rule for that kind of explosion says so, as vanilla decides it in Level#explode: TNT and TNT minecarts
+     * follow tntExplosionDropDecay, end crystals blockExplosionDropDecay and other entities mobExplosionDropDecay. An
+     * explosion without a source, such as one a plugin builds, keeps every drop.
+     */
+    private BlockInteraction blockInteraction(final Level level) {
+        if (!this.shouldBreakBlocks) {
+            return BlockInteraction.KEEP;
+        }
+        if (this.sourceExplosive == null) {
+            return BlockInteraction.DESTROY;
+        }
+        final Object source = this.sourceExplosive;
+        final GameRules.Key<GameRules.BooleanValue> decay;
+        if (source instanceof PrimedTnt || source instanceof MinecartTNT) {
+            decay = GameRules.RULE_TNT_EXPLOSION_DROP_DECAY;
+        } else if (source instanceof EndCrystal) {
+            decay = GameRules.RULE_BLOCK_EXPLOSION_DROP_DECAY;
+        } else {
+            decay = GameRules.RULE_MOB_EXPLOSION_DROP_DECAY;
+        }
+        return level.getGameRules().getBoolean(decay) ? BlockInteraction.DESTROY_WITH_DECAY : BlockInteraction.DESTROY;
     }
 }

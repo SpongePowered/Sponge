@@ -24,12 +24,7 @@
  */
 package org.spongepowered.common.bridge.world.level.chunk;
 
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
-import org.checkerframework.checker.nullness.qual.NonNull;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.ChunkPipeline;
-import org.spongepowered.common.world.SpongeBlockChangeFlag;
 
 /**
  * Due to the split of implementation mixins implementing the {@link org.spongepowered.common.event.tracking.PhaseTracker}
@@ -37,17 +32,6 @@ import org.spongepowered.common.world.SpongeBlockChangeFlag;
  * those methods are separated from the common core bridges.
  */
 public interface TrackedLevelChunkBridge {
-
-    /**
-     * TODO - document the pipeline
-     *
-     * @param pos The position
-     * @param newState The new state
-     * @param currentState The current block state
-     * @param flag The change flags, for snapshot creation
-     * @return The original block state at the position (redundant with currentState)
-     */
-    @NonNull ChunkPipeline bridge$createChunkPipeline(BlockPos pos, BlockState newState, BlockState currentState, SpongeBlockChangeFlag flag, int limit);
 
     /**
      * A callback method for a tile entity being removed, only when the removal is being requested due

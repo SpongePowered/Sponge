@@ -35,6 +35,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -52,6 +53,8 @@ import org.spongepowered.api.scheduler.Task;
 import org.spongepowered.api.util.Ticks;
 import org.spongepowered.common.SpongeCommon;
 import org.spongepowered.common.event.cause.entity.SpongeSpawnTypes;
+import org.spongepowered.common.event.tracking.context.transaction.block.BlockChangeFrame;
+import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.phase.general.GeneralPhase;
 import org.spongepowered.common.event.tracking.phase.plugin.PluginPhase;
 import org.spongepowered.common.event.tracking.phase.tick.TickPhase;
@@ -214,6 +217,12 @@ public final class PhaseTracker implements CauseStackManager {
     private final AtomicBoolean pendingProviders = new AtomicBoolean(false);
     private @Nullable WeakReference<Thread> sidedThread;
     private boolean hasRun = false;
+    // The frame of the innermost Level#setBlock call on this tracker's thread that is writing into a chunk
+    private @Nullable BlockChangeFrame blockChangeFrame;
+    // A change logged ahead of its block write, such as a destroyed block's, until the Level#setBlock that writes it
+    private @Nullable ChangeBlock adoptableChange;
+    // The frame of a Level#setBlock call on Forge or NeoForge, from its call to Level#markAndNotifyBlock until bound
+    private @Nullable BlockChangeFrame notifyFrame;
     /*
      * Specifically a Deque because we need to replicate
      * the stack iteration from the bottom of the stack
@@ -296,6 +305,89 @@ public final class PhaseTracker implements CauseStackManager {
 
     public boolean onSidedThread() {
         return Thread.currentThread() == this.getSidedThread();
+    }
+
+    /**
+     * Gets the frame of the innermost Level#setBlock call that is writing into a chunk on this tracker's thread.
+     *
+     * @return The open frame, or null
+     */
+    public @Nullable BlockChangeFrame getBlockChangeFrame() {
+        return this.blockChangeFrame;
+    }
+
+    /**
+     * Opens a frame for a Level#setBlock call and returns the frame it encloses, which the call must put back with
+     * this same method once its chunk write has returned, so that frames nest like the calls do.
+     *
+     * @param frame The frame to open, or the enclosing frame to put back
+     * @return The frame that was open before
+     */
+    public @Nullable BlockChangeFrame swapBlockChangeFrame(final @Nullable BlockChangeFrame frame) {
+        final @Nullable BlockChangeFrame previous = this.blockChangeFrame;
+        this.blockChangeFrame = frame;
+        return previous;
+    }
+
+    /**
+     * Offers a change that was logged ahead of its block write to the next Level#setBlock call, and returns the change
+     * that was offered before, which the caller must put back with this same method afterwards.
+     *
+     * @param change The change waiting for its write, or the previous offer to put back
+     * @return The change that was offered before
+     */
+    public @Nullable ChangeBlock swapAdoptableChange(final @Nullable ChangeBlock change) {
+        final @Nullable ChangeBlock previous = this.adoptableChange;
+        this.adoptableChange = change;
+        return previous;
+    }
+
+    /**
+     * Hands the frame of a Level#setBlock call to its call of Level#markAndNotifyBlock, which Forge and NeoForge move
+     * the world side effects of the change into, and returns the frame that was handed over before, which the caller
+     * must put back with this same method afterwards.
+     *
+     * @param frame The frame to hand over, or the previous one to put back
+     * @return The frame that was handed over before
+     */
+    public @Nullable BlockChangeFrame swapNotifyFrame(final @Nullable BlockChangeFrame frame) {
+        final @Nullable BlockChangeFrame previous = this.notifyFrame;
+        this.notifyFrame = frame;
+        return previous;
+    }
+
+    /**
+     * Takes the frame handed to Level#markAndNotifyBlock, if the call about to run is for its change. The frame is
+     * cleared, so that the block changes nested in that call cannot take it as well.
+     *
+     * @param pos The position that the call notifies about
+     * @param state The state that the call notifies about
+     * @return The handed over frame, or null if it belongs to another call or there is none
+     */
+    public @Nullable BlockChangeFrame takeNotifyFrame(final BlockPos pos, final BlockState state) {
+        final @Nullable BlockChangeFrame frame = this.notifyFrame;
+        if (frame == null || !frame.isFor(pos, state)) {
+            return null;
+        }
+        this.notifyFrame = null;
+        return frame;
+    }
+
+    /**
+     * Takes the change that waits for its block write, if the Level#setBlock call about to write is that write. The
+     * offer is cleared, so the block changes nested in that call cannot take it as well.
+     *
+     * @param pos The position that the call writes
+     * @param state The state that the call writes
+     * @return The waiting change, or null if it waits for another write or there is none
+     */
+    public @Nullable ChangeBlock takeAdoptableChange(final BlockPos pos, final BlockState state) {
+        final @Nullable ChangeBlock change = this.adoptableChange;
+        if (change == null || change.getNewState() != state || !change.original.getBlockPos().equals(pos)) {
+            return null;
+        }
+        this.adoptableChange = null;
+        return change;
     }
 
     // ----------------- SIMPLE GETTERS --------------------------------------

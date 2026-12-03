@@ -34,7 +34,6 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.ticks.ScheduledTick;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -193,6 +192,18 @@ public interface IPhaseState<C extends PhaseContext<C>> {
     }
 
     default boolean doesBlockEventTracking(final C context) {
+        return true;
+    }
+
+    /**
+     * Gets whether block changes made while this state is current are logged as transactions. A state that throws
+     * its captures away, such as world generation or block restoration, returns false so that its block changes run
+     * as plain vanilla code without a snapshot being built for each of them.
+     *
+     * @param context The context of this state
+     * @return True if block changes are logged as transactions
+     */
+    default boolean recordsBlockChanges(final C context) {
         return true;
     }
 
@@ -375,10 +386,6 @@ public interface IPhaseState<C extends PhaseContext<C>> {
         final Cause currentCause
     ) {
         return SpongeEventFactory.createSpawnEntityEvent(currentCause, (List) collect);
-    }
-
-    default void populateLootContext(final C phaseContext, final LootParams.Builder lootBuilder) {
-
     }
 
     default Operation getBlockOperation(
