@@ -56,12 +56,10 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.checkerframework.checker.nullness.qual.NonNull;
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.Sponge;
 import org.spongepowered.api.block.entity.BlockEntity;
 import org.spongepowered.api.entity.explosive.Explosive;
@@ -88,49 +86,26 @@ import org.spongepowered.common.bridge.explosives.ExplosiveBridge;
 import org.spongepowered.common.bridge.server.level.ServerLevelBridge;
 import org.spongepowered.common.bridge.world.TrackedWorldBridge;
 import org.spongepowered.common.bridge.world.entity.GrieferBridge;
-import org.spongepowered.common.bridge.world.level.LevelBridge;
 import org.spongepowered.common.bridge.world.level.TrackableBlockEventDataBridge;
 import org.spongepowered.common.bridge.world.level.block.state.BlockStateBridge;
 import org.spongepowered.common.bridge.world.level.chunk.LevelChunkBridge;
-import org.spongepowered.common.bridge.world.level.chunk.TrackedLevelChunkBridge;
 import org.spongepowered.common.event.ShouldFire;
 import org.spongepowered.common.event.SpongeCommonEventFactory;
-import org.spongepowered.common.event.tracking.BlockChangeFlagManager;
-import org.spongepowered.common.event.tracking.IPhaseState;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.TrackingUtil;
-import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
-import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
-import org.spongepowered.common.event.tracking.context.transaction.block.RemoveBlockEntity;
-import org.spongepowered.common.event.tracking.context.transaction.effect.EffectResult;
 import org.spongepowered.common.event.tracking.context.transaction.effect.InteractionAtArgs;
 import org.spongepowered.common.event.tracking.context.transaction.effect.InteractionItemEffect;
 import org.spongepowered.common.event.tracking.context.transaction.effect.InteractionUseItemOnBlockEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.NotifyClientEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.NotifyNeighborSideEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.PerformBlockDropsFromDestruction;
-import org.spongepowered.common.event.tracking.context.transaction.effect.RemoveTileEntityFromChunkEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.SetAndRegisterBlockEntityToLevelChunk;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateConnectingBlocksEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateWorldRendererEffect;
 import org.spongepowered.common.event.tracking.context.transaction.effect.UseItemArgs;
 import org.spongepowered.common.event.tracking.context.transaction.effect.UseItemAtArgs;
 import org.spongepowered.common.event.tracking.context.transaction.effect.UseItemAtEffect;
 import org.spongepowered.common.event.tracking.context.transaction.effect.UseItemEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.WorldBlockChangeCompleteEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.WorldDestroyBlockLevelEffect;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.ChunkPipeline;
 import org.spongepowered.common.event.tracking.context.transaction.pipeline.InteractionPipeline;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.PipelineCursor;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.TileEntityPipeline;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.WorldPipeline;
 import org.spongepowered.common.event.tracking.phase.general.GeneralPhase;
 import org.spongepowered.common.event.tracking.phase.tick.TickPhase;
 import org.spongepowered.common.mixin.tracker.world.level.LevelMixin_Tracker;
-import org.spongepowered.common.util.Constants;
 import org.spongepowered.common.util.VecHelper;
-import org.spongepowered.common.world.SpongeBlockChangeFlag;
 import org.spongepowered.common.world.server.SpongeLocatableBlockBuilder;
 
 import java.util.ArrayList;
@@ -437,146 +412,6 @@ public abstract class ServerLevelMixin_Tracker extends LevelMixin_Tracker implem
     }
 
     @Override
-    public Optional<WorldPipeline.Builder> bridge$startBlockChange(final BlockPos pos, final BlockState newState, final int flags) {
-        if (((ServerLevel) (Object) this).isOutsideBuildHeight(pos)) {
-            return Optional.empty();
-        } else if (this.shadow$isDebug()) { // isClientSide is always false since this is WorldServer
-            return Optional.empty();
-        }
-        // Sponge Start - Sanity check against the PhaseTracker for instances
-        if (this.bridge$isFake()) {
-            return Optional.empty();
-        }
-        final PhaseTracker instance = PhaseTracker.getWorldInstance((ServerLevel) (Object) this);
-        if (!instance.onSidedThread()) {
-            throw new UnsupportedOperationException("Cannot perform a tracked Block Change on a ServerWorld while not on the main thread!");
-        }
-        final SpongeBlockChangeFlag spongeFlag = BlockChangeFlagManager.fromNativeInt(flags);
-
-        final LevelChunk chunk = this.shadow$getChunkAt(pos);
-        if (chunk.isEmpty()) {
-            return Optional.empty();
-        }
-        final net.minecraft.world.level.block.state.BlockState currentState = chunk.getBlockState(pos);
-
-
-        return Optional.of(this.bridge$makePipeline(pos, currentState, newState, chunk, spongeFlag, Constants.World.DEFAULT_BLOCK_CHANGE_LIMIT));
-    }
-
-    @Unique
-    private WorldPipeline.Builder bridge$makePipeline(
-        final BlockPos pos,
-        final BlockState currentState,
-        final BlockState newState,
-        final LevelChunk chunk,
-        final SpongeBlockChangeFlag spongeFlag,
-        final int limit
-    ) {
-        final TrackedLevelChunkBridge mixinChunk = (TrackedLevelChunkBridge) chunk;
-
-        // Then build and use the BlockPipeline
-        final ChunkPipeline chunkPipeline = mixinChunk.bridge$createChunkPipeline(pos, newState, currentState, spongeFlag, limit);
-        final WorldPipeline.Builder worldPipelineBuilder = WorldPipeline.builder(chunkPipeline);
-        worldPipelineBuilder.addEffect((pipeline, oldState, args) -> {
-                if (oldState == null) {
-                    return EffectResult.nullReturn();
-                }
-                return EffectResult.nullPass();
-            })
-            // As vanilla's setBlock, the placed state has to still be there, onPlace may have replaced or changed it already
-            .addEffect((pipeline, oldState, args) -> {
-                final BlockState current = pipeline.getAffectedSection().getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
-                return current == args.newState() ? EffectResult.nullPass() : new EffectResult<>(args.newState(), true);
-            })
-            .addEffect(UpdateWorldRendererEffect.getInstance())
-            .addEffect(NotifyClientEffect.getInstance())
-            .addEffect(NotifyNeighborSideEffect.getInstance())
-            .addEffect(UpdateConnectingBlocksEffect.getInstance())
-        ;
-        return worldPipelineBuilder;
-    }
-
-    /**
-     * @author gabizou, March 12th, 2016
-     * <p>
-     * Move this into WorldServer as we should not be modifying the client world.
-     * <p>
-     * Purpose: Rewritten to support capturing blocks
-     */
-    @Override
-    public boolean setBlock(final BlockPos pos, final net.minecraft.world.level.block.state.BlockState newState, final int flags, final int limit) {
-        if (((ServerLevel) (Object) this).isOutsideBuildHeight(pos)) {
-            return false;
-        } else if (this.shadow$isDebug()) { // isClientSide is always false since this is WorldServer
-            return false;
-        }
-        // Sponge Start - Sanity check against the PhaseTracker for instances
-        if (this.bridge$isFake()) {
-            return super.setBlock(pos, newState, flags, limit);
-        }
-        final PhaseTracker instance = PhaseTracker.getWorldInstance((ServerLevel) (Object) this);
-        if (!instance.onSidedThread()) {
-            throw new UnsupportedOperationException("Cannot perform a tracked Block Change on a ServerWorld while not on the main thread!");
-        }
-        final SpongeBlockChangeFlag spongeFlag = BlockChangeFlagManager.fromNativeInt(flags);
-
-        final LevelChunk chunk = this.shadow$getChunkAt(pos);
-        if (chunk.isEmpty()) {
-            return false;
-        }
-        final net.minecraft.world.level.block.state.BlockState currentState = chunk.getBlockState(pos);
-        // Check if the transaction would be rendered redundant, if so, follow minecraft's normal
-        // change of "don't do anything if the block is the same".
-        if (currentState == newState) {
-            return false;
-        }
-        final WorldPipeline pipeline = this.bridge$makePipeline(pos, currentState, newState, chunk, spongeFlag, limit)
-            .addEffect(WorldBlockChangeCompleteEffect.getInstance())
-            .build();
-
-        return pipeline.processEffects(instance.getPhaseContext(), currentState, newState, pos, null, spongeFlag, limit);
-    }
-
-    @Override
-    public boolean destroyBlock(final BlockPos pos, final boolean doDrops, @Nullable final Entity p_241212_3_, final int limit) {
-        final BlockState currentState = this.shadow$getBlockState(pos);
-        if (currentState.isAir()) {
-            return false;
-        } else {
-            // Sponge Start - Sanity check against the PhaseTracker for instances
-            final var instance = this.tracker$validateServerThread();
-            if (instance == null) {
-                return super.destroyBlock(pos, doDrops, p_241212_3_, limit);
-            }
-            final FluidState fluidstate = this.shadow$getFluidState(pos);
-            final BlockState emptyBlock = fluidstate.createLegacyBlock();
-            final SpongeBlockChangeFlag spongeFlag = BlockChangeFlagManager.fromNativeInt(3);
-
-            final LevelChunk chunk = this.shadow$getChunkAt(pos);
-            if (chunk.isEmpty()) {
-                return false;
-            }
-            final WorldPipeline.Builder pipelineBuilder = this.bridge$makePipeline(pos, currentState, emptyBlock, chunk, spongeFlag, limit)
-                .addEffect(WorldDestroyBlockLevelEffect.getInstance())
-                ;
-
-            if (doDrops) {
-                pipelineBuilder.addEffect(PerformBlockDropsFromDestruction.getInstance());
-            }
-
-            final WorldPipeline pipeline = pipelineBuilder
-                .addEffect((pipeline1, oldState, args) -> {
-                    pipeline1.getServerWorld().gameEvent(GameEvent.BLOCK_DESTROY, oldState.pos(), GameEvent.Context.of(p_241212_3_, oldState.state()));
-                    return EffectResult.nullPass();
-                })
-                .addEffect(WorldBlockChangeCompleteEffect.getInstance())
-                .build();
-
-            return pipeline.processEffects(instance.getPhaseContext(), currentState, emptyBlock, pos, p_241212_3_, spongeFlag, limit);
-        }
-    }
-
-    @Override
     public SpongeBlockSnapshot bridge$createSnapshot(final net.minecraft.world.level.block.state.BlockState state, final BlockPos pos,
                                                      final BlockChangeFlag updateFlag
     ) {
@@ -691,90 +526,6 @@ public abstract class ServerLevelMixin_Tracker extends LevelMixin_Tracker implem
         }
         final var args = new UseItemArgs(worldIn, playerIn, handIn, copiedStack, playerIn.gameMode);
         return new InteractionPipeline<>(args, InteractionResult.PASS, UseItemEffect.getInstance(), instance.getPhaseContext().getTransactor());
-    }
-
-    /**
-     * Technically an overwrite, but because this is simply an override, we can
-     * effectively do as we need to, which is determine if we are performing
-     * block transactional recording, go ahead and record transactions.
-     * <p>In the event that we are performing transaction recording, the following
-     * must be true:
-     * <ul>
-     *     <li>This world instance is managed and verified by Sponge</li>
-     *     <li>This world must {@link LevelBridge#bridge$isFake()} return {@code false}</li>
-     *     <li>The {@link PhaseTracker#getWorldInstance}'s {@link PhaseTracker#onSidedThread()} ()} must be {@code true}</li
-     *     <li>The current {@link IPhaseState} must be allowing to record transactions with an applicable {@link org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier}</li>
-     * </ul>
-     * After which, we may be able to appropriately associate the {@link net.minecraft.world.level.block.entity.BlockEntity}
-     * being removed with either an existing {@link ChangeBlock},
-     * or generate a new {@link RemoveBlockEntity} transaction
-     * that would otherwise be able to associate with either the current {@link IPhaseState} or a parent {@link GameTransaction}
-     * if this call is the result of a {@link org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect}..
-     *
-     * @param pos The position of the tile entity to remove
-     * @author gabizou - July 31st, 2020 - Minecraft 1.14.3
-     */
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    @Override
-    public void shadow$removeBlockEntity(final BlockPos pos) {
-        final BlockPos immutable = pos.immutable();
-        final net.minecraft.world.level.block.entity.BlockEntity tileentity = this.shadow$getBlockEntity(immutable);
-        if (tileentity == null) {
-            return;
-        }
-        final PhaseTracker phaseTracker = PhaseTracker.getWorldInstance((ServerLevel) (Object) this);
-        if (this.bridge$isFake() || !phaseTracker.onSidedThread()) {
-            // If we're fake or not on the server thread, well, we could effectively call
-            // out whoever is trying to remove tile entities asynchronously....
-            super.shadow$removeBlockEntity(immutable);
-            return;
-        }
-        // Otherwise, let's go on and check if we're recording transactions,
-        // and if so, log the tile entity removal (may associate with an existing transaction,
-        // or create a new transaction.
-        final PhaseContext<@NonNull ?> current = phaseTracker.getPhaseContext();
-        if (current.getTransactor().logTileRemoval(tileentity, () -> (ServerLevel) (Object) this)) {
-            final TileEntityPipeline pipeline = TileEntityPipeline.kickOff((ServerLevel) (Object) this, immutable)
-                .addEffect(RemoveTileEntityFromChunkEffect.getInstance())
-                .build();
-            pipeline.processEffects(current, new PipelineCursor(tileentity.getBlockState(),  immutable, tileentity, (Entity) null, Constants.World.DEFAULT_BLOCK_CHANGE_LIMIT));
-            return;
-        }
-        super.shadow$removeBlockEntity(immutable);
-    }
-
-    @SuppressWarnings({"RedundantCast", "ConstantConditions"})
-    @Override
-    public void shadow$setBlockEntity(final net.minecraft.world.level.block.entity.BlockEntity proposed) {
-        final BlockPos immutable = proposed.getBlockPos().immutable();
-        final PhaseTracker phaseTracker = PhaseTracker.getWorldInstance((ServerLevel) (Object) this);
-        if (this.bridge$isFake() || !phaseTracker.onSidedThread()) {
-            // If we're fake or not on the server thread, well, we could effectively call
-            // out whoever is trying to remove tile entities asynchronously....
-            super.shadow$setBlockEntity(proposed);
-            return;
-        }
-        if (proposed != null) {
-            if (proposed.getLevel() != (ServerLevel) (Object) this) {
-                proposed.setLevel((ServerLevel) (Object) this);
-            }
-        }
-        // Otherwise, let's go on and check if we're recording transactions,
-        // and if so, log the tile entity removal (may associate with an existing transaction,
-        // or create a new transaction.
-        final PhaseContext<@NonNull ?> current = phaseTracker.getPhaseContext();
-        if (current.doesBlockEventTracking()) {
-            final net.minecraft.world.level.block.entity.@Nullable BlockEntity existing = this.shadow$getChunkAt(immutable).getBlockEntity(immutable);
-            if (current.getTransactor().logTileReplacement(immutable, existing, proposed, () -> (ServerLevel) (Object) this)) {
-                final TileEntityPipeline pipeline = TileEntityPipeline.kickOff((ServerLevel) (Object) this, immutable)
-                    .addEffect(SetAndRegisterBlockEntityToLevelChunk.getInstance())
-                    .build();
-                pipeline.processEffects(current, new PipelineCursor(proposed.getBlockState(),  immutable, proposed, (Entity) null, Constants.World.DEFAULT_BLOCK_CHANGE_LIMIT));
-                return;
-            }
-        }
-
-        super.shadow$setBlockEntity(proposed);
     }
 
     @Inject(

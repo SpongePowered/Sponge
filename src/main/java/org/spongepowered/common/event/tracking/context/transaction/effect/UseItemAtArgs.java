@@ -37,5 +37,5 @@ public record UseItemAtArgs(
     BlockHitResult result,
     ItemStack copiedStack,
     boolean creative
-) implements ProcessingSideEffect.Args {
+) implements InteractionEffect.Args {
 }

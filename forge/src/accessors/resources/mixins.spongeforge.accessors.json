@@ -3,5 +3,6 @@
     "parent": "mixins.sponge.parent.json",
     "package": "org.spongepowered.forge.accessor",
     "mixins": [
+        "minecraftforge.common.util.BlockSnapshotAccessor_Forge"
     ]
 }

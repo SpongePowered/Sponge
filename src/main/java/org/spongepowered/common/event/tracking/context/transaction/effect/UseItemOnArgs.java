@@ -35,5 +35,5 @@ public record UseItemOnArgs(
     ItemStackSnapshot itemStackSnapshot,
     ServerPlayer player,
     boolean isCreative
-) implements ProcessingSideEffect.Args {
+) implements InteractionEffect.Args {
 }

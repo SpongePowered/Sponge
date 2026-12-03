@@ -33,7 +33,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.StubPhaseState;
-import org.spongepowered.common.event.tracking.context.transaction.effect.InventoryEffect;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 
 import java.util.Iterator;
 import java.util.stream.Stream;
@@ -50,8 +50,8 @@ public class GameTransactionIteratorTest {
     @Test
     public void verifyNestedIterator() {
         final StubTransaction stubTransaction = new StubTransaction();
-        final ResultingTransactionBySideEffect effect = new ResultingTransactionBySideEffect<>(
-            InventoryEffect.getInstance());
+        final ResultingTransactionBySideEffect effect = new ResultingTransactionBySideEffect(
+            ProcessingSideEffect.INVENTORY);
         stubTransaction.addLast(effect);
         final StubTransaction child1 = new StubTransaction();
         effect.addChild(PhaseContext.empty(), child1);
@@ -77,8 +77,8 @@ public class GameTransactionIteratorTest {
         try (final PhaseContext<@NonNull ?> phaseContext = StubPhaseState.getInstance().createPhaseContext(PhaseTracker.getInstance())) {
             phaseContext.buildAndSwitch();
             for (int i = 0; i < effectCount; i++) {
-                final ResultingTransactionBySideEffect effect = new ResultingTransactionBySideEffect<>(
-                    InventoryEffect.getInstance());
+                final ResultingTransactionBySideEffect effect = new ResultingTransactionBySideEffect(
+                    ProcessingSideEffect.INVENTORY);
                 parent.addLast(effect);
                 for (int j = 0; j < childCount; j++) {
                     final StubTransaction child = new StubTransaction(String.format("effect[%d]child[%d]", i, j));
@@ -129,8 +129,8 @@ public class GameTransactionIteratorTest {
                 transactions[t] = transaction;
                 transactor.logTransaction(transaction);
                 for (int i = 0; i < effectCount; i++) {
-                    final ResultingTransactionBySideEffect effect = new ResultingTransactionBySideEffect<>(
-                        InventoryEffect.getInstance());
+                    final ResultingTransactionBySideEffect effect = new ResultingTransactionBySideEffect(
+                        ProcessingSideEffect.INVENTORY);
                     try (final EffectTransactor ignored = transactor.pushEffect(effect)) {
                         for (int j = 0; j < childCount; j++) {
                             final StubTransaction child = new StubTransaction(String.format("effect[%d]child[%d]", i, j));
