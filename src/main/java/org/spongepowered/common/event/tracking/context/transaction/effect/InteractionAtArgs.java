@@ -38,5 +38,5 @@ public record InteractionAtArgs(
     BlockHitResult blockRaytraceResult,
     BlockState blockstate,
     ItemStack copiedStack
-) implements ProcessingSideEffect.Args {
+) implements InteractionEffect.Args {
 }

@@ -38,6 +38,7 @@ import net.minecraft.network.chat.ChatDecorator;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.RegistryLayer;
 import net.minecraft.server.ServerFunctionManager;
 import net.minecraft.server.ServerScoreboard;
 import net.minecraft.server.Services;
@@ -69,6 +70,7 @@ import org.spongepowered.api.event.SpongeEventFactory;
 import org.spongepowered.api.event.world.LoadWorldEvent;
 import org.spongepowered.api.event.world.UnloadWorldEvent;
 import org.spongepowered.api.registry.RegistryHolder;
+import org.spongepowered.api.registry.RegistryRoots;
 import org.spongepowered.api.service.permission.Subject;
 import org.spongepowered.api.service.permission.SubjectProxy;
 import org.spongepowered.api.world.DefaultWorldKeys;
@@ -95,6 +97,7 @@ import org.spongepowered.common.bridge.commands.CommandSourceBridge;
 import org.spongepowered.common.bridge.commands.CommandSourceProviderBridge;
 import org.spongepowered.common.bridge.network.chat.SpongeChatDecorator;
 import org.spongepowered.common.bridge.server.MinecraftServerBridge;
+import org.spongepowered.common.bridge.server.ReloadableServerResourcesBridge;
 import org.spongepowered.common.bridge.server.packs.resources.ResourceManagerBridge;
 import org.spongepowered.common.bridge.server.players.GameProfileCacheBridge;
 import org.spongepowered.common.bridge.server.players.PlayerListBridge;
@@ -118,8 +121,10 @@ import org.spongepowered.common.world.server.SpongeLevelMigration;
 import org.spongepowered.common.world.server.SpongeWorldManager;
 
 import java.net.Proxy;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -545,8 +550,27 @@ public abstract class MinecraftServerMixin implements SpongeServer, MinecraftSer
 
     @Inject(method = "<init>", at = @At("TAIL"))
     public void impl$onInit(final CallbackInfo ci, final @Local(argsOnly = true) WorldStem levelStem) {
-        this.bridge$reloadedServerRegistries(((SpongeRegistryHolder) levelStem.resourceManager()).registryHolder());
-        this.impl$serviceProvider = ((ResourceManagerBridge) levelStem.resourceManager()).bridge$services();
+        // Creating a world in the client starts the server with a fresh resource manager that never loaded any data
+        // packs, so we take our state from the resource manager that loaded the server's data pack resources.
+        final ResourceManager resourceManager = Objects.requireNonNullElse(
+            ((ReloadableServerResourcesBridge) levelStem.dataPackResources()).bridge$resourceManager(),
+            levelStem.resourceManager()
+        );
+        final RegistryHolderLogic holder = ((SpongeRegistryHolder) resourceManager).registryHolder();
+        // Creating a world also bakes the chosen world type's dimensions after that load, so we bind the dimension
+        // registries in our root to the server's own. The other registries stay, since the flat generator presets
+        // hold holders into them.
+        final Map<ResourceKey<? extends Registry<?>>, Registry<?>> root = new LinkedHashMap<>();
+        holder.streamRegistries(RegistryRoots.MINECRAFT)
+            .map(registry -> (Registry<?>) registry)
+            .forEach(registry -> root.put(registry.key(), registry));
+        levelStem.registries()
+            .getLayer(RegistryLayer.DIMENSIONS)
+            .registries()
+            .forEach(entry -> root.put(entry.key(), entry.value()));
+        holder.setRootMinecraftRegistry(new RegistryAccess.ImmutableRegistryAccess(root));
+        this.bridge$reloadedServerRegistries(holder);
+        this.impl$serviceProvider = ((ResourceManagerBridge) resourceManager).bridge$services();
     }
 
     @Override

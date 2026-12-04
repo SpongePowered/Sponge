@@ -24,17 +24,41 @@
  */
 package org.spongepowered.common.event.tracking.context.transaction.effect;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
+/**
+ * The side effect of a transaction that the transactions logged while it runs are children of. Vanilla runs the side
+ * effects itself, so each one only labels its children, and a side effect resumes the last one of its transaction
+ * when it has the same label.
+ */
+public enum ProcessingSideEffect {
 
-@FunctionalInterface
-public interface ProcessingSideEffect<T, C, A extends ProcessingSideEffect.Args, @Nullable R> {
-
-    interface Simple<T, A extends ProcessingSideEffect.Args, @Nullable R> extends ProcessingSideEffect<T, R, A, R> {
-
-    }
-
-    EffectResult<R> processSideEffect(T pipeline, C oldState, A args);
-
-    sealed interface Args permits BlockChangeArgs, InteractionAtArgs, UseItemOnArgs, UseItemAtArgs, UseItemArgs {}
-
+    // The new state's onPlace after a block change
+    BLOCK_ADDED,
+    // A player's inventory changes being sent to the player
+    BROADCAST_INVENTORY_CHANGES,
+    // The items that an entity drops
+    ENTITY_PERFORMING_DROPS,
+    // What an exploded block does while it explodes, such as priming TNT
+    EXPLODE_BLOCK,
+    // A player using a block without its held item, or using the held item on nothing
+    INTERACTION_ITEM,
+    // A player using a block with the held item
+    INTERACTION_USE_ITEM_ON_BLOCK,
+    // A player's inventory changing
+    INVENTORY,
+    // The neighbor and comparator updates after a block change
+    NOTIFY_NEIGHBOR,
+    // The old state's removal side effects after a block change
+    OLD_BLOCK_ON_REPLACE,
+    // The drops that a block prepares before it is destroyed
+    PREPARE_BLOCK_DROPS,
+    // The drops that an explosion pops after it has destroyed its blocks
+    SPAWN_DESTRUCT_BLOCKS,
+    // The shape updates of the blocks around a block change
+    UPDATE_CONNECTING_BLOCKS,
+    // A player using the held item on nothing
+    USE_ITEM,
+    // A player using the held item on a block
+    USE_ITEM_AT,
+    // Forge's and NeoForge's block state change hook, the last side effect of a block change
+    WORLD_BLOCK_CHANGE_COMPLETE
 }
