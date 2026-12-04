@@ -24,32 +24,25 @@
  */
 package org.spongepowered.forge.applaunch.mod.discovery;
 
-import cpw.mods.jarhandling.SecureJar;
-import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraftforge.forgespi.locating.IDependencyLocator;
 import net.minecraftforge.forgespi.locating.IModFile;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.spongepowered.common.applaunch.AppLaunch;
-import org.spongepowered.common.applaunch.plugin.PluginPlatform;
-import org.spongepowered.forge.applaunch.mod.discovery.library.Log4JLogger;
 import org.spongepowered.forge.applaunch.plugin.metadata.PluginMetadataConverter;
-import org.spongepowered.libs.LibraryManager;
 import org.spongepowered.plugin.metadata.PluginMetadata;
 
-import java.nio.file.Path;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
+/**
+ * This is not used as a dependency locator.
+ * This is the only place where we can get a list of all mod files before mods are actually loaded.
+ */
 public class SpongeForgeDependencyLocator extends AbstractModProvider implements IDependencyLocator {
-    private static final Logger LOGGER = LogManager.getLogger();
 
     @Override
     public List<IModFile> scanMods(final Iterable<IModFile> loadedMods) {
-        final List<IModFile> modFiles = new ArrayList<>();
-
         final Stream<PluginMetadata> allMetadata = StreamSupport.stream(loadedMods.spliterator(), false)
             .flatMap(file -> file.getModInfos().stream())
             .map(info -> info.getConfig().<PluginMetadata>getConfigElement("spongeMetadata").orElseGet(() -> PluginMetadataConverter.modToPlugin(info)));
@@ -58,31 +51,7 @@ public class SpongeForgeDependencyLocator extends AbstractModProvider implements
             throw new IllegalStateException("Fatal plugin conflicts have been detected.");
         }
 
-        // Add Sponge-specific libraries
-        if (FMLEnvironment.production) {
-            final PluginPlatform platform = AppLaunch.pluginPlatform();
-            final LibraryManager libraryManager = new LibraryManager(
-                new Log4JLogger(LogManager.getLogger(LibraryManager.class)),
-                platform.config().checkLibraryHashes(),
-                Path.of(platform.tokens().replace(platform.config().librariesDirectory())),
-                SpongeForgeModLocator.class.getResource("/sponge-libraries.json")
-            );
-
-            try {
-                libraryManager.validate();
-            } catch (final Exception ex) {
-                throw new RuntimeException("Failed to download and validate Sponge libraries", ex);
-            }
-            libraryManager.finishedProcessing();
-
-            for (final LibraryManager.Library library : libraryManager.getAll("main")) {
-                final Path path = library.file();
-                SpongeForgeDependencyLocator.LOGGER.debug("Proposing jar {} as a game library", path);
-                modFiles.add(PluginFileParser.newGameLibraryFile(this, SecureJar.from(path)));
-            }
-        }
-
-        return modFiles;
+        return Collections.emptyList();
     }
 
     @Override

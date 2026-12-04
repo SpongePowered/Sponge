@@ -1,2 +1,3 @@
 org.spongepowered.neoforge.applaunch.plugin.discovery.SpongeNeoResourceLocator
+org.spongepowered.neoforge.applaunch.plugin.discovery.SpongeNeoLibrariesResourceLocator
 org.spongepowered.common.applaunch.plugin.discovery.SpongePropertyResourceLocator

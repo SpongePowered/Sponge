@@ -1,2 +1,3 @@
 org.spongepowered.forge.applaunch.plugin.discovery.SpongeForgeResourceLocator
+org.spongepowered.forge.applaunch.plugin.discovery.SpongeForgeLibrariesResourceLocator
 org.spongepowered.common.applaunch.plugin.discovery.SpongePropertyResourceLocator
