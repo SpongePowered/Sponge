@@ -240,6 +240,16 @@ public abstract class SpongeImplementationExtension {
     }
 
     /**
+     * Registers the empty {@code gametestLaunch} source set that IntelliJ runs the gametests from, after
+     * {@link #gameTestSourceSet()}. IntelliJ imports gametest as test sources, and an Application run leaves its own
+     * module's test output off the classpath, so running from this production module pulls the gametests in as a
+     * production-on-test dependency instead.
+     */
+    public SourceSet gameTestLaunchSourceSet() {
+        return GameTests.launchSourceSet(this.project, this);
+    }
+
+    /**
      * Runs the common and this platform's gametests through JUnit from a {@code gameTest} task, and the common ones
      * alone from the root project's {@code gameTest<platformName>}, for IntelliJ's run icons.
      */

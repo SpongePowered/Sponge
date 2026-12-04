@@ -47,6 +47,7 @@ import org.spongepowered.common.bridge.world.ticks.TickNextTickDataBridge;
 import org.spongepowered.common.entity.PlayerTracker;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
+import org.spongepowered.common.hooks.PlatformHooks;
 
 import java.util.Iterator;
 
@@ -65,7 +66,10 @@ public abstract class LevelChunkTicksMixin<T> implements LevelChunkTicksBridge<T
     private void impl$onScheduleUnchecked(final ScheduledTick<T> tick, final CallbackInfo ci) {
         final ServerLevel level = ((LevelTicksBridge<?>) this.impl$tickList).bridge$level();
         final PhaseContext<?> context = PhaseTracker.getWorldInstance(level).getPhaseContext();
-        context.associateScheduledTickUpdate(level, tick);
+        // A change that a mod captures or restores belongs to the mod, so we leave the ticks it schedules untracked
+        if (!PlatformHooks.INSTANCE.getWorldHooks().isCapturingBlockSnapshots(level)) {
+            context.associateScheduledTickUpdate(level, tick);
+        }
         context.applyOwnerIfAvailable(owner -> ((CreatorTrackedBridge) (Object) tick).tracker$setTrackedUUID(PlayerTracker.Type.CREATOR, owner));
         context.applyNotifierIfAvailable(notified -> ((CreatorTrackedBridge) (Object) tick).tracker$setTrackedUUID(PlayerTracker.Type.NOTIFIER, notified));
         ((TickNextTickDataBridge<T>) (Object) tick).bridge$createdByList(level, (LevelChunkTicks) (Object) this);

@@ -1022,6 +1022,11 @@ public final class Constants {
         public static final int STRUCTURE_PLACEMENT = 1 << 8; // 256 if set, blocks structure placement
         public static final int PHYSICS_MASK =    1 << 31; // Sponge Added mask, because vanilla doesn't support it yet
         public static final int PATHFINDING_UPDATES = 1 << 30; // Sponge Added mask, because vanilla doesn't allow bypassing notifications to ai pathfinders
+        // The bits that Sponge acts on itself, so a block change with any of them needs Sponge to skip part of it.
+        // Vanilla reads LIGHTING_UPDATES as well, as the bit that skips the shape updates of redstone wire.
+        public static final int SPONGE_ONLY = Constants.BlockChangeFlags.LIGHTING_UPDATES
+            | Constants.BlockChangeFlags.PHYSICS_MASK
+            | Constants.BlockChangeFlags.PATHFINDING_UPDATES;
         public static final int MASK = Constants.BlockChangeFlags.BLOCK_UPDATED
             | Constants.BlockChangeFlags.NOTIFY_CLIENTS
             | Constants.BlockChangeFlags.IGNORE_RENDER

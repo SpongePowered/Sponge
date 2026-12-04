@@ -57,4 +57,9 @@ final class CompletePhase extends GeneralState<EmptyContext> {
         return false;
     }
 
+    @Override
+    public boolean recordsBlockChanges(final EmptyContext context) {
+        return false;
+    }
+
 }

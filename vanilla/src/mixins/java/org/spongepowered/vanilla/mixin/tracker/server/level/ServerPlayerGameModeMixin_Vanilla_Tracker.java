@@ -43,7 +43,7 @@ import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
 import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
-import org.spongepowered.common.event.tracking.context.transaction.effect.InventoryEffect;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.PlayerInventoryTransaction;
 
 @Mixin(ServerPlayerGameMode.class)
@@ -61,7 +61,7 @@ public abstract class ServerPlayerGameModeMixin_Vanilla_Tracker {
         itemStack.mineBlock(param0, param1, param2, param3);
         // Needs to get logged as a sideeffect under the BlockChange
         try (final EffectTransactor ignored = context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(
-            InventoryEffect.getInstance()))) {
+            ProcessingSideEffect.INVENTORY))) {
             transactor.logPlayerInventoryChange(this.player, PlayerInventoryTransaction.EventCreator.STANDARD);
             this.player.inventoryMenu.broadcastChanges();
         }

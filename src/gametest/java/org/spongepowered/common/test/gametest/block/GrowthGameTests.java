@@ -112,8 +112,11 @@ public final class GrowthGameTests {
     // Notifications collapsed to one entry, their count depending on the tree
     private static final List<String> TREE = List.of("ChangeBlockEvent.All", "NotifyNeighborBlockEvent", "ScheduleBlockUpdateEvent", "ChangeBlockEvent.Post");
 
+    // We clear the sapling's creator, since a client's /test places the structure as the player who ran it
     @GameTest(structure = "sponge:growth/oak_sapling", maxTicks = 100, skyAccess = true)
     void playerBoneMealOnSapling(final GameTestHelper helper) {
+        final BlockPos sapling = helper.absolutePos(GrowthGameTests.SAPLING);
+        ((LevelChunkBridge) helper.getLevel().getChunkAt(sapling)).bridge$setBlockCreator(sapling, null);
         GrowthGameTests.boneMealAsPlayer(helper, player -> GrowthGameTests.assertGrownBy(helper, player.getUUID()));
     }
 
@@ -169,6 +172,9 @@ public final class GrowthGameTests {
         final UUID placer = UUID.randomUUID();
         final BlockPos dispenserPos = helper.absolutePos(GrowthGameTests.DISPENSER);
         ((LevelChunkBridge) helper.getLevel().getChunkAt(dispenserPos)).bridge$setBlockCreator(dispenserPos, placer);
+        // We clear the sapling's creator, as playerBoneMealOnSapling does
+        final BlockPos sapling = helper.absolutePos(GrowthGameTests.SAPLING);
+        ((LevelChunkBridge) helper.getLevel().getChunkAt(sapling)).bridge$setBlockCreator(sapling, null);
         final Vector3i at = VecHelper.toVector3i(dispenserPos);
         final Uses uses = new Uses(helper,
             event -> event.cause().allOf(LocatableBlock.class).stream().anyMatch(block -> block.blockPosition().equals(at)),

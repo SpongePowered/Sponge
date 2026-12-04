@@ -160,7 +160,13 @@ val main by sourceSets.named("main") {
     spongeImpl.addDependencyToRuntimeOnly(bootstrapForge.get(), this)
 }
 // Forge-only gametests and gametest mixins; the common gametests come along through the root project's
-val gametest = spongeImpl.gameTestSourceSet()
+val gametest = spongeImpl.gameTestSourceSet().apply {
+    // For GameTestServerBoot, the gameTestServer run's main class
+    spongeImpl.addDependencyToImplementation(bootstrapMain.get(), this)
+    spongeImpl.addDependencyToImplementation(bootstrapForge.get(), this)
+}
+// The production module that IntelliJ runs the gametests from, since it leaves a module's own test output off
+spongeImpl.gameTestLaunchSourceSet()
 val testSources = sourceSets.named("test") {
     spongeImpl.addDependencyToImplementation(commonTest.get(), this)
 
@@ -265,6 +271,19 @@ minecraft {
         register("client") {
             if (org.gradle.internal.os.OperatingSystem.current().isMacOsX()) {
                 jvmArgs("-XstartOnFirstThread")
+            }
+            // This makes runGametestClient register the gametests, so /test runall works in a world. The tests keep
+            // what they build there. Forge's userdev client config already sets forge.enableGameTest.
+            this.with(gametest) {
+                jvmArgs("-Dsponge.gametest=true") // the gametest mixins only apply to a game test run
+                jvmArgs("-Dsponge.gametest.keepBlocks=true")
+                jvmArgs(spongeImpl.gameTestRootsArgument())
+                args(
+                    "--mixin.config",
+                    "mixins.sponge.gametest.json",
+                    "--mixin.config",
+                    "mixins.spongeforge.gametest.json"
+                )
             }
         }
 
@@ -484,11 +503,15 @@ spongeImpl.gameTests {
     jvmArguments = provider { run.jvmArgs.get() }
     gameClassLoader = "cpw.mods.modlauncher.TransformingClassLoader"
 }
-// FG7 makes no IntelliJ run configurations, so IntelliJ runs the gametest server through FG7's run task
+// FG7 makes no IntelliJ run configurations, so IntelliJ runs the gametest server and client through FG7's run tasks
 rootProject.extensions.getByType<org.gradle.plugins.ide.idea.model.IdeaModel>().project.settings.runConfigurations {
     register("SpongeForge gameTestServer", org.jetbrains.gradle.ext.Gradle::class.java) {
         projectPath = rootDir.absolutePath
         taskNames = listOf(":SpongeForge:runGametestGameTestServer")
+    }
+    register("SpongeForge gameTestClient", org.jetbrains.gradle.ext.Gradle::class.java) {
+        projectPath = rootDir.absolutePath
+        taskNames = listOf(":SpongeForge:runGametestClient")
     }
 }
 tasks.named("gameTest", Test::class) {
