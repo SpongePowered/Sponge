@@ -27,10 +27,11 @@ package org.spongepowered.common.event.tracking.context.transaction.effect;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.context.UseOnContext;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
+import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.PlayerInventoryTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.pipeline.InteractionPipeline;
 
-public class UseItemAtEffect implements ProcessingSideEffect.Simple<InteractionPipeline<UseItemAtArgs>, UseItemAtArgs, InteractionResult> {
+public class UseItemAtEffect implements InteractionEffect<UseItemAtArgs> {
 
     private static final class Holder {
         static final UseItemAtEffect INSTANCE = new UseItemAtEffect();
@@ -44,8 +45,14 @@ public class UseItemAtEffect implements ProcessingSideEffect.Simple<InteractionP
     }
 
     @Override
-    public EffectResult<InteractionResult> processSideEffect(
-        InteractionPipeline<UseItemAtArgs> pipeline, InteractionResult oldState, UseItemAtArgs args
+    public ProcessingSideEffect label() {
+        return ProcessingSideEffect.USE_ITEM_AT;
+    }
+
+    @Override
+    public InteractionResult processInteraction(
+        final InteractionPipeline<UseItemAtArgs> pipeline,
+        final UseItemAtArgs args
     ) {
         final var stack = args.copiedStack();
         final InteractionResult result;
@@ -58,10 +65,12 @@ public class UseItemAtEffect implements ProcessingSideEffect.Simple<InteractionP
             result = stack.useOn(context);
         }
         pipeline.transactor().logPlayerInventoryChange(args.player(), PlayerInventoryTransaction.EventCreator.STANDARD);
-        try (EffectTransactor ignored = BroadcastInventoryChangesEffect.transact(pipeline.transactor())) {
+        try (final EffectTransactor ignored = pipeline.transactor().pushEffect(
+            new ResultingTransactionBySideEffect(ProcessingSideEffect.BROADCAST_INVENTORY_CHANGES)
+        )) {
             args.player().containerMenu.broadcastChanges();
         }
-        return new EffectResult<>(result, true);
+        return result;
     }
 
 }

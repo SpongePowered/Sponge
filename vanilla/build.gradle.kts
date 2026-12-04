@@ -127,14 +127,8 @@ val main by sourceSets.named("main") {
 }
 // Vanilla-only gametests and gametest mixins; the common gametests come along through the root project's
 val gametest = spongeImpl.gameTestSourceSet()
-// IntelliJ imports gametest as test sources, and an Application run leaves its own module's test output off the
-// classpath; launching from this empty production module pulls the gametests in as a production-on-test dependency
-val gametestLaunch by sourceSets.registering {
-    spongeImpl.addDependencyToRuntimeOnly(gametest, this)
-    configurations.named(runtimeOnlyConfigurationName) {
-        extendsFrom(configurations.getByName(gametest.runtimeClasspathConfigurationName))
-    }
-}
+// The production module that IntelliJ runs the gametests from, since it leaves a module's own test output off
+val gametestLaunch = spongeImpl.gameTestLaunchSourceSet()
 val testSources = sourceSets.named("test") {
     spongeImpl.addDependencyToImplementation(commonTest.get(), this)
 
