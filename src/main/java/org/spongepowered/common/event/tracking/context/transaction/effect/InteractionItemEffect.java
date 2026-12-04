@@ -26,10 +26,11 @@ package org.spongepowered.common.event.tracking.context.transaction.effect;
 
 import net.minecraft.world.InteractionResult;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
+import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.PlayerInventoryTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.pipeline.InteractionPipeline;
 
-public final class InteractionItemEffect implements ProcessingSideEffect.Simple<InteractionPipeline<InteractionAtArgs>, InteractionAtArgs, InteractionResult> {
+public final class InteractionItemEffect implements InteractionEffect<InteractionAtArgs> {
 
     private static final class Holder {
         static final InteractionItemEffect INSTANCE = new InteractionItemEffect();
@@ -40,8 +41,14 @@ public final class InteractionItemEffect implements ProcessingSideEffect.Simple<
     }
 
     @Override
-    public EffectResult<InteractionResult> processSideEffect(
-        InteractionPipeline<InteractionAtArgs> pipeline, InteractionResult oldState, InteractionAtArgs args
+    public ProcessingSideEffect label() {
+        return ProcessingSideEffect.INTERACTION_ITEM;
+    }
+
+    @Override
+    public InteractionResult interact(
+        final InteractionPipeline<InteractionAtArgs> pipeline,
+        final InteractionAtArgs args
     ) {
         final var player = args.player();
         final var world = args.world();
@@ -49,10 +56,12 @@ public final class InteractionItemEffect implements ProcessingSideEffect.Simple<
         final var blockHitResult = args.blockRaytraceResult();
         final InteractionResult result = blockstate.useWithoutItem(world, player, blockHitResult);
         pipeline.transactor().logPlayerInventoryChange(args.player(), PlayerInventoryTransaction.EventCreator.STANDARD);
-        try (EffectTransactor ignored = BroadcastInventoryChangesEffect.transact(pipeline.transactor())) {
+        try (final EffectTransactor ignored = pipeline.transactor().pushEffect(
+            new ResultingTransactionBySideEffect(ProcessingSideEffect.BROADCAST_INVENTORY_CHANGES)
+        )) {
             args.player().containerMenu.broadcastChanges();
         }
-        return new EffectResult<>(result, true);
+        return result;
     }
 
 }

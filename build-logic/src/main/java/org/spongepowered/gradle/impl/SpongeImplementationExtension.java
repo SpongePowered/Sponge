@@ -35,6 +35,8 @@ import org.gradle.api.artifacts.component.ModuleComponentIdentifier;
 import org.gradle.api.artifacts.dsl.DependencyHandler;
 import org.gradle.api.logging.Logger;
 import org.gradle.api.tasks.SourceSet;
+import org.spongepowered.gradle.impl.test.GameTestSettings;
+import org.spongepowered.gradle.impl.test.GameTests;
 
 import javax.annotation.Nullable;
 import javax.inject.Inject;
@@ -235,6 +237,16 @@ public abstract class SpongeImplementationExtension {
      */
     public SourceSet gameTestSourceSet() {
         return GameTests.sourceSet(this.project, this);
+    }
+
+    /**
+     * Registers the empty {@code gametestLaunch} source set that IntelliJ runs the gametests from, after
+     * {@link #gameTestSourceSet()}. IntelliJ imports gametest as test sources, and an Application run leaves its own
+     * module's test output off the classpath, so running from this production module pulls the gametests in as a
+     * production-on-test dependency instead.
+     */
+    public SourceSet gameTestLaunchSourceSet() {
+        return GameTests.launchSourceSet(this.project, this);
     }
 
     /**

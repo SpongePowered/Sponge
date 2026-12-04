@@ -43,6 +43,7 @@ import org.gradle.api.tasks.Nested;
 import org.gradle.api.tasks.Optional;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.TaskAction;
+import org.spongepowered.gradle.impl.util.DigestUtil;
 
 import java.io.BufferedWriter;
 import java.io.IOException;

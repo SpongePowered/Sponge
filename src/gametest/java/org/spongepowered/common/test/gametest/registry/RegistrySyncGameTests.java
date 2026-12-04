@@ -26,7 +26,6 @@ package org.spongepowered.common.test.gametest.registry;
 
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
@@ -36,8 +35,11 @@ import org.spongepowered.common.test.gametest.GameTestGroup;
 
 /**
  * Encodes every synchronized registry the way the configuration phase does
- * for a joining client. A mixin that replaces an accessor a registry codec
- * reads only shows up there, as a "Network Protocol Error" on login.
+ * for a joining client, and reads each entry back as the client does. A mixin
+ * that replaces an accessor a registry codec reads only shows up there, as a
+ * "Network Protocol Error" on login. Our own test environments and tests are
+ * synchronized too, so a player joining the gametest client needs them encoded
+ * as well.
  */
 @GameTestGroup("registry")
 public final class RegistrySyncGameTests {
@@ -47,18 +49,22 @@ public final class RegistrySyncGameTests {
         final RegistryAccess registries = helper.getLevel().getServer().registryAccess();
         final DynamicOps<Tag> ops = registries.createSerializationContext(NbtOps.INSTANCE);
         for (final RegistryDataLoader.RegistryData<?> data : RegistryDataLoader.SYNCHRONIZED_REGISTRIES) {
-            // Class based test environments and their tests have no serialized form
-            if (data.key() == Registries.TEST_ENVIRONMENT || data.key() == Registries.TEST_INSTANCE) {
-                continue;
-            }
-            RegistrySyncGameTests.encode(ops, data, registries);
+            RegistrySyncGameTests.roundTrip(ops, data, registries);
         }
         helper.succeed();
     }
 
-    private static <T> void encode(final DynamicOps<Tag> ops, final RegistryDataLoader.RegistryData<T> data, final RegistryAccess registries) {
-        registries.lookup(data.key()).ifPresent(registry -> registry.listElements().forEach(element ->
-            data.elementCodec().encodeStart(ops, element.value())
-                .getOrThrow(error -> new IllegalStateException("Failed to serialize " + element.key() + ": " + error))));
+    private static <T> void roundTrip(
+        final DynamicOps<Tag> ops,
+        final RegistryDataLoader.RegistryData<T> data,
+        final RegistryAccess registries
+    ) {
+        registries.lookup(data.key()).ifPresent(registry -> registry.listElements().forEach(element -> {
+            final Tag encoded = data.elementCodec().encodeStart(ops, element.value())
+                .getOrThrow(error -> new IllegalStateException("Failed to serialize " + element.key() + ": " + error));
+            // The client reads the entry back with the same codec
+            data.elementCodec().parse(ops, encoded)
+                .getOrThrow(error -> new IllegalStateException("Failed to read back " + element.key() + ": " + error));
+        }));
     }
 }

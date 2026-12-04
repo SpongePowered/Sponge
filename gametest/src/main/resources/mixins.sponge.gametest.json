@@ -4,17 +4,27 @@
     "plugin": "org.spongepowered.common.test.gametest.GameTestMixinPlugin",
     "package": "org.spongepowered.common.mixin.gametest",
     "mixins": [
+        "BlockBehaviour_BlockStateBaseMixin_GameTest_BlockChangeProbe",
+        "BlockMixin_GameTest_BlockChangeProbe",
         "BuiltinTestFunctionsMixin_GameTest",
+        "ChunkSkyLightSourcesMixin_GameTest_BlockChangeProbe",
         "GameTestHelperMixin_GameTest",
         "GameTestInfoMixin_GameTest",
         "GameTestServerMixin_GameTest",
+        "HeightmapMixin_GameTest_BlockChangeProbe",
+        "LevelChunkMixin_GameTest_BlockChangeProbe",
+        "LevelChunkSectionMixin_GameTest_BlockChangeProbe",
+        "LevelMixin_GameTest_BlockChangeProbe",
         "MinecraftServerAccessor_GameTest",
         "MinecraftServerMixin_GameTest",
         "RegistryDataLoaderMixin_GameTest",
         "ServerGamePacketListenerImplAccessor_GameTest",
+        "ServerLevelMixin_GameTest_BlockChangeProbe",
         "ServerLevel_EntityCallbacksMixin_GameTest",
         "StructureCheckAccessor_GameTest",
         "StructureManagerAccessor_GameTest",
-        "SyncSchedulerMixin_GameTest"
+        "SyncSchedulerMixin_GameTest",
+        "TestEnvironmentDefinitionMixin_GameTest",
+        "ThreadedLevelLightEngineMixin_GameTest_BlockChangeProbe"
     ]
 }

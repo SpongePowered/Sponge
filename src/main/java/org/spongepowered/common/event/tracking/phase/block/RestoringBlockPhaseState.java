@@ -58,4 +58,9 @@ final class RestoringBlockPhaseState extends BlockPhaseState {
         return false;
     }
 
+    @Override
+    public boolean recordsBlockChanges(final GeneralizedContext context) {
+        return false;
+    }
+
 }

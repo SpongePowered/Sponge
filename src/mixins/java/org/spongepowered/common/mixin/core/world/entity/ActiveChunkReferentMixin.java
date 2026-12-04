@@ -29,7 +29,6 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.common.bridge.world.level.chunk.ActiveChunkReferantBridge;
 import org.spongepowered.common.bridge.world.level.chunk.LevelChunkBridge;
-import org.spongepowered.common.bridge.world.level.chunk.TrackedLevelChunkBridge;
 
 import java.lang.ref.WeakReference;
 
@@ -44,10 +43,9 @@ public abstract class ActiveChunkReferentMixin implements ActiveChunkReferantBri
         return this.activeChunk$chunkReference.get();
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
     @Override
-    public void bridge$setActiveChunk(@Nullable final TrackedLevelChunkBridge chunkBridge) {
-        this.activeChunk$chunkReference = new WeakReference(chunkBridge);
+    public void bridge$setActiveChunk(@Nullable final LevelChunkBridge chunkBridge) {
+        this.activeChunk$chunkReference = new WeakReference<>(chunkBridge);
     }
 
 }

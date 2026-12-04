@@ -37,17 +37,7 @@ import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
 import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.BlockAddedEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.CheckBlockPostPlacementIsSameEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.ChunkChangeCompleteEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.OldBlockOnReplaceEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.PrepareBlockDrops;
-import org.spongepowered.common.event.tracking.context.transaction.effect.SetBlockToChunkSectionEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateChunkLightManagerEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateHeightMapEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateLightSideEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UpdateOrCreateNewTileEntityPostPlacementEffect;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.ChunkPipeline;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.util.Constants;
 import org.spongepowered.common.util.PrettyPrinter;
 import org.spongepowered.common.world.BlockChange;
@@ -61,21 +51,95 @@ import java.util.function.BiConsumer;
 public final class ChangeBlock extends BlockEventBasedTransaction {
 
     public final SpongeBlockSnapshot original;
-    final int originalOpacity;
     final BlockState newState;
     final SpongeBlockChangeFlag blockChangeFlag;
     @Nullable public BlockEntity queuedRemoval;
     @Nullable public BlockEntity queuedAdd;
+    // Logged ahead of its block write, such as a destroyed block's change before its drops, and not yet adopted by it
+    private boolean pendingAdoption;
+    // Logged ahead of a block write that never came, so it neither shows in events nor restores anything
+    private boolean demoted;
+    // What was in the world when the change was logged, which differs from the original when a platform capture
+    // changed the block before, since the original is then the world before the capture
+    private final BlockState replacedState;
 
+    /**
+     * Adopts this change for a block write that replaced the old state with the new one, which is the write it was
+     * logged ahead of.
+     *
+     * @param oldState The state that the write replaced
+     * @param newState The state that the write put there
+     * @return True if this change was waiting for exactly that write
+     */
+    public boolean adopt(final BlockState oldState, final BlockState newState) {
+        if (!this.pendingAdoption || this.replacedState != oldState || this.newState != newState) {
+            return false;
+        }
+        this.pendingAdoption = false;
+        return true;
+    }
+
+    /**
+     * Gets whether this change was logged ahead of its block write and is still waiting for it.
+     *
+     * @return True if no block write has adopted this change yet
+     */
+    public boolean isPendingAdoption() {
+        return this.pendingAdoption;
+    }
+
+    /**
+     * Demotes this change, which was logged ahead of a block write that did not happen. It keeps the children that
+     * were logged under it, but shows in no event and restores nothing.
+     */
+    public void demote() {
+        this.pendingAdoption = false;
+        this.demoted = true;
+    }
+
+    /**
+     * Vetoes this change for a platform event that was cancelled before Sponge's own event is thrown, such as Forge's
+     * block place event. The change is invalid in Sponge's event and restored unless a listener makes it valid again.
+     */
+    public void veto() {
+        this.vetoed = true;
+    }
+
+    /**
+     * Gets whether this change was demoted, since the block write it was logged ahead of did not happen.
+     *
+     * @return True if the change was demoted
+     */
+    public boolean isDemoted() {
+        return this.demoted;
+    }
+
+    /**
+     * Creates the change of a block write.
+     *
+     * @param attachedSnapshot The block before the change, which the change restores when it is cancelled
+     * @param replacedState The state that was in the world when the change was logged
+     * @param newState The state that the write puts there
+     * @param blockChange The flags of the write
+     * @param pendingAdoption Whether the change is logged ahead of its write, waiting to be adopted by it
+     */
     public ChangeBlock(
-        final SpongeBlockSnapshot attachedSnapshot, final BlockState newState,
-        final SpongeBlockChangeFlag blockChange
+        final SpongeBlockSnapshot attachedSnapshot,
+        final BlockState replacedState,
+        final BlockState newState,
+        final SpongeBlockChangeFlag blockChange,
+        final boolean pendingAdoption
     ) {
         super(attachedSnapshot.getBlockPos(), (BlockState) attachedSnapshot.state(), attachedSnapshot.world());
         this.original = attachedSnapshot;
+        this.replacedState = replacedState;
         this.newState = newState;
         this.blockChangeFlag = blockChange;
-        this.originalOpacity = this.originalState.getLightDampening();
+        this.pendingAdoption = pendingAdoption;
+    }
+
+    public BlockState getReplacedState() {
+        return this.replacedState;
     }
 
     public BlockState getNewState() {
@@ -86,25 +150,11 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
         return this.blockChangeFlag;
     }
 
-    public void populateChunkEffects(final ChunkPipeline.Builder builder) {
-
-        builder.addEffect(SetBlockToChunkSectionEffect.getInstance());
-        builder.addEffect(UpdateHeightMapEffect.getInstance());
-        builder.addEffect(UpdateChunkLightManagerEffect.getInstance());
-        builder.addEffect(UpdateLightSideEffect.getInstance());
-        builder.addEffect(OldBlockOnReplaceEffect.getInstance());
-        builder.addEffect(CheckBlockPostPlacementIsSameEffect.getInstance());
-        builder.addEffect(BlockAddedEffect.getInstance());
-        builder.addEffect(UpdateOrCreateNewTileEntityPostPlacementEffect.getInstance());
-        builder.addEffect(ChunkChangeCompleteEffect.getInstance());
-    }
-
     @Override
     public String toString() {
         return new StringJoiner(", ", ChangeBlock.class.getSimpleName() + "[", "]")
             .add("affectedPosition=" + this.affectedPosition)
             .add("originalState=" + this.originalState)
-            .add("originalOpacity=" + this.originalOpacity)
             .add("newState=" + this.newState)
             .add("blockChangeFlag=" + this.blockChangeFlag)
             .add("queuedRemoval=" + this.queuedRemoval)
@@ -158,7 +208,15 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
 
     @Override
     public void restore(PhaseContext<?> context, ChangeBlockEvent.All event) {
+        if (this.demoted) {
+            return;
+        }
         this.original.restore(true, BlockChangeFlagManager.fromNativeInt(Constants.BlockChangeFlags.FORCED_RESTORE));
+    }
+
+    @Override
+    protected boolean actualBlockTransaction() {
+        return !this.demoted;
     }
 
     @Override
@@ -200,6 +258,9 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
 
     @Override
     public EffectTransactor absorbBlockDropsPreparationChildren(final PhaseContext<@NonNull ?> context) {
-        return context.getTransactor().pushEffect(new ResultingTransactionBySideEffect(PrepareBlockDrops.getInstance()), this);
+        return context.getTransactor().pushEffect(
+            new ResultingTransactionBySideEffect(ProcessingSideEffect.PREPARE_BLOCK_DROPS),
+            this
+        );
     }
 }

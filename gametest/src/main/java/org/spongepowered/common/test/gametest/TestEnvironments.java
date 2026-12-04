@@ -24,8 +24,11 @@
  */
 package org.spongepowered.common.test.gametest;
 
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.gametest.framework.TestEnvironmentDefinition;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Unit;
 import net.minecraft.world.level.gamerules.GameRuleMap;
@@ -40,6 +43,9 @@ import java.util.Map;
  * equivalent for any other, so it is run as it is.
  */
 public final class TestEnvironments {
+
+    public static final Identifier TYPE = Identifier.fromNamespaceAndPath("sponge", "environment");
+    public static final MapCodec<? extends TestEnvironmentDefinition<?>> CODEC = Sponge.CODEC;
 
     public static TestEnvironmentDefinition<?> definition(final Class<? extends GameTestEnvironment> type) {
         final GameTestEnvironment environment = SpongeGameTests.instantiate(type, "Gametest environment");
@@ -57,11 +63,22 @@ public final class TestEnvironments {
         return new TestEnvironmentDefinition.SetGameRules(map.build());
     }
 
-    /**
-     * An environment run as it is. It is registered from code and never read from or written to a datapack, so it has
-     * no codec of its own to be found by.
-     */
     private record Sponge(GameTestEnvironment environment) implements TestEnvironmentDefinition<Unit> {
+
+        static final MapCodec<Sponge> CODEC = Codec.STRING
+            .comapFlatMap(Sponge::read, sponge -> sponge.environment().getClass().getName())
+            .fieldOf("environment");
+
+        // Reads only the environments that the tests name, so the data never picks a class for us to load
+        private static DataResult<Sponge> read(final String name) {
+            return SpongeGameTests.environments()
+                .values()
+                .stream()
+                .filter(type -> type.getName().equals(name))
+                .findFirst()
+                .map(type -> DataResult.success(new Sponge(SpongeGameTests.instantiate(type, "Gametest environment"))))
+                .orElseGet(() -> DataResult.error(() -> "No gametest runs in the environment " + name));
+        }
 
         @Override
         public Unit setup(final ServerLevel level) {
@@ -76,7 +93,7 @@ public final class TestEnvironments {
 
         @Override
         public MapCodec<Sponge> codec() {
-            return MapCodec.unit(this);
+            return Sponge.CODEC;
         }
     }
 

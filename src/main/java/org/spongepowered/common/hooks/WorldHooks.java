@@ -43,6 +43,18 @@ public interface WorldHooks {
         return PhaseTracker.getInstance().getPhaseContext().isRestoring();
     }
 
+    /**
+     * Gets whether the platform captures the block changes of the level itself, such as Forge's block snapshots that
+     * a mod captures to simulate changes, or restores the changes it captured. Sponge leaves those changes untracked,
+     * since they belong to whoever captures them, and keeps tracking everything else.
+     *
+     * @param level The level that the blocks are changed in
+     * @return True if the platform captures or restores the block changes
+     */
+    default boolean isCapturingBlockSnapshots(final Level level) {
+        return false;
+    }
+
     default void postLoadWorld(ServerLevel world) { }
 
     default void preUnloadWorld(ServerLevel world) { }
