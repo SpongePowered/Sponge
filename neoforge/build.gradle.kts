@@ -210,7 +210,8 @@ dependencies {
     game("org.spongepowered:spongeapi:$apiVersion")
     game(libs.javaxInject)
     game(platform(apiLibs.adventure.bom))
-    game(libs.adventure.serializerConfigurate4)
+    game(libs.adventure.serializer.configurate4)
+    game(libs.adventure.platform.neo) { isTransitive = false }
     game(libs.mixinextras.neo)
 
     val serviceShadedLibraries = serviceShadedLibrariesConfig.name
@@ -285,6 +286,7 @@ sourceSets {
             property("version", version.toString())
             property("description", description.toString())
             property("neoForgeVersion", neoForgeVersion)
+            property("adventurePlatformVersion", libs.versions.adventure.platform.get())
         }
     }
 

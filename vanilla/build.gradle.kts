@@ -218,8 +218,9 @@ dependencies {
     game("org.spongepowered:spongeapi:$apiVersion")
     game(libs.javaxInject)
     game(platform(apiLibs.adventure.bom))
-    game(libs.adventure.serializerConfigurate4)
-    game(libs.adventure.serializerAnsi)
+    game(libs.adventure.serializer.configurate4)
+    game(libs.adventure.serializer.ansi)
+    game(libs.adventure.platform.common)
 
     val gameShadedLibraries = gameShadedLibrariesConfig.name
     gameShadedLibraries("org.spongepowered:spongeapi:$apiVersion") { isTransitive = false }

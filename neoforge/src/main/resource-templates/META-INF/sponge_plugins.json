@@ -32,14 +32,10 @@
                 {
                     "id": "sponge",
                     "version": "{{ version }}"
-                }
-            ],
-            "conflicts": [
+                },
                 {
                     "id": "adventure_platform_neoforge",
-                    "version": "*",
-                    "fatal": true,
-                    "reason": "SpongeNeo provides its own implementation of Adventure"
+                    "version": "{{ adventurePlatformVersion }}"
                 }
             ]
         },

@@ -193,7 +193,8 @@ dependencies {
     game("org.spongepowered:spongeapi:$apiVersion")
     game(libs.javaxInject)
     game(platform(apiLibs.adventure.bom))
-    game(libs.adventure.serializerConfigurate4)
+    game(libs.adventure.serializer.configurate4)
+    game(libs.adventure.platform.common)
     game(libs.mixinextras.common)
     game(libs.mixinextras.forge)
 

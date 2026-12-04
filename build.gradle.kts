@@ -136,8 +136,9 @@ dependencies {
     val game = gameLibrariesConfig.name
     game(libs.javaxInject)
     game(platform(apiLibs.adventure.bom))
-    game(libs.adventure.serializerConfigurate4)
-    game(libs.adventure.serializerAnsi)
+    game(libs.adventure.serializer.configurate4)
+    game(libs.adventure.serializer.ansi)
+    game(libs.adventure.platform.common)
 
     // Optional
     val applaunchCompileOnly = applaunch.get().compileOnlyConfigurationName

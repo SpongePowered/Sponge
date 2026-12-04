@@ -19,6 +19,7 @@ jline = "3.25.1"
 tinylog = "2.7.0"
 vineflower = "1.11.1"
 jacoco = "0.8.13"
+adventure-platform = "6.8.0"
 
 [libraries]
 # common
@@ -45,8 +46,10 @@ javaparser =  { module = "com.github.javaparser:javaparser-core", version = "3.2
 javapoet = { module = "com.squareup:javapoet", version = "1.13.0" }
 
 # Sponge
-adventure-serializerAnsi = { module = "net.kyori:adventure-text-serializer-ansi" } # version inherited from bom in API catalog
-adventure-serializerConfigurate4 = { module = "net.kyori:adventure-serializer-configurate4" } # version inherited from bom in API catalog
+adventure-serializer-ansi = { module = "net.kyori:adventure-text-serializer-ansi" } # version inherited from bom in API catalog
+adventure-serializer-configurate4 = { module = "net.kyori:adventure-serializer-configurate4" } # version inherited from bom in API catalog
+adventure-platform-common = { module = "net.kyori:adventure-platform-mod-shared", version.ref = "adventure-platform" }
+adventure-platform-neo = { module = "net.kyori:adventure-platform-neoforge", version.ref = "adventure-platform" }
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
 javaxInject = { module = "javax.inject:javax.inject", version = "1" }
 mixin = { module = "org.spongepowered:mixin", version.ref = "mixin" }
