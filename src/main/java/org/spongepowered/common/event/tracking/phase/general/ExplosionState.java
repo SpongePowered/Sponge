@@ -27,8 +27,6 @@ package org.spongepowered.common.event.tracking.phase.general;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Explosion;
-import net.minecraft.world.level.storage.loot.LootParams;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.entity.living.Living;
@@ -37,7 +35,6 @@ import org.spongepowered.api.event.CauseStackManager;
 import org.spongepowered.api.event.EventContextKeys;
 import org.spongepowered.api.event.SpongeEventFactory;
 import org.spongepowered.api.event.entity.SpawnEntityEvent;
-import org.spongepowered.common.accessor.world.level.ServerExplosionAccessor;
 import org.spongepowered.common.bridge.CreatorTrackedBridge;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.TrackingUtil;
@@ -78,16 +75,6 @@ final class ExplosionState extends GeneralState<ExplosionContext> {
     @Override
     public BiConsumer<CauseStackManager.StackFrame, ExplosionContext> getFrameModifier() {
         return this.EXPLOSION_MODIFIER;
-    }
-
-    @Override
-    public void populateLootContext(final ExplosionContext phaseContext, final LootParams.Builder lootBuilder) {
-        final Explosion explosion = phaseContext.getExplosion();
-        lootBuilder.withOptionalParameter(LootContextParams.THIS_ENTITY, explosion.getDirectSourceEntity());
-
-        if (((ServerExplosionAccessor) explosion).accessor$blockInteraction() == net.minecraft.world.level.Explosion.BlockInteraction.DESTROY) {
-            lootBuilder.withParameter(LootContextParams.EXPLOSION_RADIUS, ((ServerExplosionAccessor) explosion).accessor$radius());
-        }
     }
 
     @Override

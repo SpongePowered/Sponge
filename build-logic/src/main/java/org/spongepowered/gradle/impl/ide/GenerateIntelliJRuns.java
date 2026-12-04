@@ -34,6 +34,10 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -75,6 +79,12 @@ public abstract class GenerateIntelliJRuns extends DefaultTask {
     public void generate() {
         final File outputDirectory = this.getOutputDirectory().get().getAsFile();
         for (final IntelliJRun run : this.getRuns()) {
+            // IntelliJ won't start a run whose working directory is missing, and Gradle only makes it when it runs one
+            try {
+                Files.createDirectories(Path.of(run.getWorkingDirectory().get()));
+            } catch (final IOException e) {
+                throw new UncheckedIOException(e);
+            }
             final Set<File> classpath = new LinkedHashSet<>();
             run.getClasspath().forEach(file -> classpath.addAll(GenerateIntelliJRuns.toIntelliJOutput(file)));
             final Set<File> gradleClasspath = run.getClasspath().getFiles();

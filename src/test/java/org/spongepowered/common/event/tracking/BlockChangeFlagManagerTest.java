@@ -31,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.spongepowered.api.world.BlockChangeFlag;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.util.Constants;
 import org.spongepowered.common.world.SpongeBlockChangeFlag;
 
@@ -272,8 +273,9 @@ public class BlockChangeFlagManagerTest {
      *     var2.updateNeighbourShapes(this, var1, var9, var4 - 1);
      *     var2.updateIndirectNeighbourShapes(this, var1, var9, var4 - 1);
      * }}</pre>
-     * This is used by {@link org.spongepowered.common.event.tracking.context.transaction.effect.UpdateConnectingBlocksEffect}
-     * with {@link BlockChangeFlag#updateNeighboringShapes()}
+     * This is the side effect labelled
+     * {@link ProcessingSideEffect#UPDATE_CONNECTING_BLOCKS},
+     * run with {@link BlockChangeFlag#updateNeighboringShapes()}
      */
     @Test
     void verifyNestedNeighborPhysics() {

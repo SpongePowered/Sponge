@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Minecraft gametests, run through JUnit so they report and cover like the platforms' unit tests. The common
@@ -106,11 +107,32 @@ public final class GameTests {
         });
     }
 
-    /** Where Sponge's own gametests are, the common and this platform's gametest classes, for the gametest engine */
+    /** The empty source set that IntelliJ runs a platform's gametests from, with the gametests on its runtime classpath */
+    public static SourceSet launchSourceSet(final Project project, final SpongeImplementationExtension impl) {
+        final SourceSetContainer sets = GameTests.sourceSets(project);
+        final SourceSet gametest = sets.getByName(GameTests.SOURCE_SET);
+        final ConfigurationContainer configurations = project.getConfigurations();
+        return sets.create(GameTests.SOURCE_SET + "Launch", set -> {
+            impl.addDependencyToRuntimeOnly(gametest, set);
+            configurations.named(set.getRuntimeOnlyConfigurationName(),
+                c -> c.extendsFrom(configurations.getByName(gametest.getRuntimeClasspathConfigurationName())));
+        });
+    }
+
+    /**
+     * Where Sponge's own gametests are, the common and this platform's gametest classes, for the gametest engine. Both
+     * Gradle's output and IntelliJ's, which builds into out/gametest/classes, are named, and the engine scans the ones
+     * on the classpath of the launch, so that a run started from IntelliJ finds the classes that IntelliJ built.
+     */
     public static String rootsArgument(final Project project) {
         final SourceSet gametest = GameTests.sourceSets(project).getByName(GameTests.SOURCE_SET);
         final SourceSet common = GameTests.sourceSets(GameTests.parent(project)).getByName(GameTests.SOURCE_SET);
-        return "-Dsponge.gametest.roots=" + common.getOutput().getClassesDirs().plus(gametest.getOutput().getClassesDirs()).getFiles().stream()
+        final Stream<File> gradle = common.getOutput().getClassesDirs().plus(gametest.getOutput().getClassesDirs())
+            .getFiles()
+            .stream();
+        final Stream<File> intellij = Stream.of(GameTests.parent(project), project)
+            .map(owner -> owner.file("out/" + GameTests.SOURCE_SET + "/classes"));
+        return "-Dsponge.gametest.roots=" + Stream.concat(gradle, intellij)
             .map(File::getAbsolutePath)
             .collect(Collectors.joining("&"));
     }

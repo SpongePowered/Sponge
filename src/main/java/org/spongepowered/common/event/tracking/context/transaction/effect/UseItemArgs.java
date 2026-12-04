@@ -36,5 +36,5 @@ public record UseItemArgs(
     InteractionHand hand,
     ItemStack copiedStack,
     ServerPlayerGameMode gameMode
-) implements ProcessingSideEffect.Args {
+) implements InteractionEffect.Args {
 }

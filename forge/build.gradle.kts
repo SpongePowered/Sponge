@@ -160,7 +160,13 @@ val main by sourceSets.named("main") {
     spongeImpl.addDependencyToRuntimeOnly(bootstrapForge.get(), this)
 }
 // Forge-only gametests and gametest mixins; the common gametests come along through the root project's
-val gametest = spongeImpl.gameTestSourceSet()
+val gametest = spongeImpl.gameTestSourceSet().apply {
+    // For GameTestServerBoot, the gameTestServer run's main class
+    spongeImpl.addDependencyToImplementation(bootstrapMain.get(), this)
+    spongeImpl.addDependencyToImplementation(bootstrapForge.get(), this)
+}
+// The production module that IntelliJ runs the gametests from, since it leaves a module's own test output off
+spongeImpl.gameTestLaunchSourceSet()
 val testSources = sourceSets.named("test") {
     spongeImpl.addDependencyToImplementation(commonTest.get(), this)
 
@@ -248,6 +254,15 @@ fgtools.configure("slimelauncher") {
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
 }
 
+// What the gametest client adds to the client run: the gametests registered, so /test runall works in a world. The
+// tests keep what they build there. Forge's userdev client config already sets forge.enableGameTest.
+val gameTestClientJvmArgs = listOf(
+    "-Dsponge.gametest=true", // the gametest mixins only apply to a game test run
+    "-Dsponge.gametest.keepBlocks=true",
+    spongeImpl.gameTestRootsArgument()
+)
+val gameTestClientArgs = listOf("--mixin.config", "mixins.sponge.gametest.json", "--mixin.config", "mixins.spongeforge.gametest.json")
+
 minecraft {
     mappings("official", minecraftVersion)
     accessTransformers.from(atFile)
@@ -267,6 +282,11 @@ minecraft {
         register("client") {
             if (org.gradle.internal.os.OperatingSystem.current().isMacOsX()) {
                 jvmArgs("-XstartOnFirstThread")
+            }
+            // This makes runGametestClient the gametest client
+            this.with(gametest) {
+                jvmArgs(gameTestClientJvmArgs)
+                args(gameTestClientArgs)
             }
         }
 
@@ -290,21 +310,27 @@ val downloadAssets = rootProject.tasks.named<org.spongepowered.gradle.vanilla.ta
 tasks.named("genIntelliJRuns") {
     dependsOn("slimeLauncherMetadataForForge", downloadAssets)
 }
-listOf("server", "client").forEach { side ->
+fun registerIntelliJRun(name: String, side: String, sourceSet: SourceSet, extraArgs: List<String>, extraJvmArgs: List<String>) {
     val options = minecraft.runs.named(side)
-    intellijRuns.register("run${side.replaceFirstChar(Char::uppercase)} (${project.name})") {
+    intellijRuns.register("$name (${project.name})") {
         forgeUserdev(layout.buildDirectory.dir("minecraftforge/forgegradle/slimeLauncherMetadataForForge"), side,
             downloadAssets.flatMap { it.assetsDirectory }, "official_$minecraftVersion")
         args.addAll(options.flatMap { it.args })
+        args.addAll(extraArgs)
         jvmArgs.addAll(options.flatMap { it.jvmArgs })
+        jvmArgs.addAll(extraJvmArgs)
         environment.putAll(options.flatMap { it.environment })
         mainClass = options.flatMap { it.mainClass }
         module = "${rootProject.name}.${bootstrapProject.name}.${bootstrapForge.get().name}"
-        classpath.from(main.runtimeClasspath)
+        classpath.from(sourceSet.runtimeClasspath)
         moduleClasspath.from(bootstrapForge.get().runtimeClasspath)
-        workingDirectory = layout.projectDirectory.dir("runs/main/$side").asFile.absolutePath
+        workingDirectory = layout.projectDirectory.dir("runs/${sourceSet.name}/$side").asFile.absolutePath
     }
 }
+registerIntelliJRun("runServer", "server", main, listOf(), listOf())
+registerIntelliJRun("runClient", "client", main, listOf(), listOf())
+// The client with the gametests, as runGametestClient
+registerIntelliJRun("gameTestClient", "client", gametest, gameTestClientArgs, gameTestClientJvmArgs)
 
 afterEvaluate {
     minecraft {
