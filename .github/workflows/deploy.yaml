@@ -17,6 +17,9 @@ jobs:
   build:
     uses: ./.github/workflows/common-run-build.yaml
     secrets: inherit
+    permissions:
+      contents: read
+      packages: write
   integrationTest:
     needs: build
     uses: ./.github/workflows/common-integration-test.yaml
@@ -68,6 +71,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-minecraft-${{ env.CACHE_REV }}-
           # We don't need to run tests again, so we just publish
+      - name: setup / prepared Minecraft
+        if: "!(matrix.skipUpdateBranch && startsWith(github.ref, 'refs/heads/update/'))"
+        uses: ./.github/actions/minecraft-image
+        with:
+          mode: restore
+          platform: ${{ matrix.project }}
+          key: ${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/**') }}
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: setup / workspace
         if: "!(matrix.skipUpdateBranch && startsWith(github.ref, 'refs/heads/update/'))"
         run: |

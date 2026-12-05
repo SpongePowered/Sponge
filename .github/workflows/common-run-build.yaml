@@ -43,6 +43,16 @@ jobs:
           key: "${{ runner.os }}-minecraft-${{ env.CACHE_REV }}-${{ hashFiles('**/*.gradle*') }}"
           restore-keys: |
             ${{ runner.os }}-minecraft-${{ env.CACHE_REV }}-
+      # Forge and NeoForge spend minutes preparing Minecraft, so they start from an image of the last run's files
+      - name: setup / prepared Minecraft
+        id: minecraft-image
+        if: "!startsWith(github.ref, 'refs/heads/update/') || matrix.project == 'vanilla'"
+        uses: ./.github/actions/minecraft-image
+        with:
+          mode: restore
+          platform: ${{ matrix.project }}
+          key: ${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/**') }}
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: setup / environment
         if: "!startsWith(github.ref, 'refs/heads/update/') || matrix.project == 'vanilla'"
         run: |
@@ -80,6 +90,19 @@ jobs:
         run: ./gradlew -Pprojects=${{ matrix.project }},testplugins :${{ matrix.gradleProject }}:gameTest --stacktrace
         env:
           CI_SYSTEM: Github Actions
+      - name: save prepared Minecraft
+        # An image is an optimisation, so failing to save one must not fail the build
+        continue-on-error: true
+        if: "success() && (!startsWith(github.ref, 'refs/heads/update/') || matrix.project == 'vanilla')"
+        uses: ./.github/actions/minecraft-image
+        with:
+          mode: save
+          platform: ${{ matrix.project }}
+          key: ${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/**') }}
+          restored: ${{ steps.minecraft-image.outputs.restored }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          # Unset in SpongePowered/Sponge. A fork can set it to try images on its own branches
+          save-branches: ${{ vars.CI_IMAGE_BRANCHES }}
       - name: Archive gametest results
         if: "failure() && (!startsWith(github.ref, 'refs/heads/update/') || matrix.project == 'vanilla')"
         uses: "actions/upload-artifact@5d5d22a31266ced268874388b861e4b58bb5c2f3" # v4.3.1
