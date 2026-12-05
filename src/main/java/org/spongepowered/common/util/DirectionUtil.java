@@ -58,6 +58,14 @@ public final class DirectionUtil {
         };
     }
 
+    public static net.minecraft.core.Direction getForOrThrow(final Direction direction) {
+        final net.minecraft.core.Direction result = DirectionUtil.getFor(direction);
+        if (result == null) {
+            throw new IllegalArgumentException("Direction must be cardinal: " + direction);
+        }
+        return result;
+    }
+
     public static net.minecraft.world.level.block.state.BlockState set(final net.minecraft.world.level.block.state.BlockState holder, final Direction value, final EnumProperty<net.minecraft.core.Direction> property) {
         final net.minecraft.core.Direction direction = DirectionUtil.getFor(value);
         if (direction == null || !property.getPossibleValues().contains(direction)) {
