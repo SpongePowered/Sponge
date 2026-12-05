@@ -1,0 +1,129 @@
+name: "Minecraft image"
+description: >-
+  Restores the Minecraft files that the Gradle toolchains prepare (decompiled and patched sources, mappings, and so
+  on) from an image on ghcr.io, or saves them as one, so a build can skip preparing Minecraft. An image is tagged by
+  what decides that preparation (the Minecraft and loader versions, the toolchain plugin versions and the access
+  wideners), so any branch that prepares the same Minecraft restores it, while only api-N and update/* branches save.
+  A missing image only means that Gradle prepares Minecraft itself.
+
+inputs:
+  mode:
+    description: "restore, or save to store the files this job prepared"
+    required: true
+  platform:
+    description: "vanilla, forge or neoforge"
+    required: true
+  restored:
+    description: "For save: the restored output of the restore step, so that an image is saved only when there was none"
+    required: false
+    default: "false"
+  token:
+    description: "Token for ghcr.io. It needs packages: write to save and packages: read to restore"
+    required: true
+  save-branches:
+    description: >-
+      Regular expression for the branch names that may save an image. It defaults to api-N and update/* branches, so
+      feature branches and pull requests only read images
+    required: false
+    default: ""
+
+outputs:
+  restored:
+    description: "true if an image was restored"
+    value: "${{ steps.run.outputs.restored }}"
+
+runs:
+  using: "composite"
+  steps:
+    - name: "${{ inputs.mode }} prepared Minecraft"
+      id: run
+      shell: bash
+      env:
+        MODE: "${{ inputs.mode }}"
+        PLATFORM: "${{ inputs.platform }}"
+        RESTORED: "${{ inputs.restored }}"
+        TOKEN: "${{ inputs.token }}"
+        SAVE_BRANCHES: "${{ inputs.save-branches }}"
+      run: |
+        echo "restored=false" >> "$GITHUB_OUTPUT"
+        # What each platform's Gradle plugins prepare. gradle: is under ~/.gradle/caches, workspace: is in the checkout
+        case "$PLATFORM" in
+          forge) paths="gradle:VanillaGradle gradle:forge_gradle gradle:minecraftforge workspace:forge/build/fg_cache" ;;
+          neoforge) paths="gradle:VanillaGradle gradle:neoformruntime" ;;
+          vanilla) paths="gradle:VanillaGradle" ;;
+          *) echo "$PLATFORM has no image"; exit 0 ;;
+        esac
+        image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sponge-ci-cache-$PLATFORM"
+
+        # The tag covers only what decides what Minecraft preparation produces, so dependency bumps and build script
+        # changes keep their images. If a line can't be found, its whole file is hashed instead, so a change in where
+        # a version is declared can only make the tag stricter, never let a stale image through
+        cd "$GITHUB_WORKSPACE"
+        line() {
+          grep -h -E "$2" "$1" 2> /dev/null || { echo "no $2 in $1"; cat "$1" 2> /dev/null || true; }
+        }
+        # GitHub runs this with -e and pipefail, so a grep that finds nothing must not end the step
+        minecraft=$(grep -h -E '^minecraftVersion=' gradle.properties | cut -d= -f2 || true)
+        case "$PLATFORM" in
+          forge) loader=$(grep -h -E '^forgeVersion=' forge/gradle.properties | cut -d= -f2 || true) ;;
+          neoforge) loader=$(grep -h -E '^neoForgeVersion=' neoforge/gradle.properties | cut -d= -f2 || true) ;;
+          *) loader="" ;;
+        esac
+        inputs=$(
+          # Bump the format when the image's contents change, so older images aren't restored into a new layout
+          echo "format 1: $paths"
+          line gradle.properties '^minecraftVersion='
+          line settings.gradle.kts 'org\.spongepowered\.gradle\.vanilla"\) version'
+          case "$PLATFORM" in
+            forge) line forge/gradle.properties '^forgeVersion='; line gradle/libs.versions.toml '^forgeGradle *=' ;;
+            neoforge) line neoforge/gradle.properties '^neoForgeVersion='; line gradle/libs.versions.toml '^modDevGradle *=' ;;
+          esac
+          # The access wideners change the prepared Minecraft too; git's blob hashes stand for their contents
+          git ls-files -s -- '*.accesswidener'
+        )
+        tag="${minecraft:-unknown}${loader:+-$loader}-$(printf '%s' "$inputs" | sha256sum | cut -c1-12)"
+        tag=$(printf '%s' "$tag" | tr -c 'A-Za-z0-9_.-' '_')
+        echo "Tag inputs:"
+        printf '%s\n' "$inputs" | sed 's/^/  /'
+        echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin > /dev/null 2>&1 || true
+
+        if [ "$MODE" = restore ]; then
+          SECONDS=0
+          if err=$(docker pull -q "$image:$tag" 2>&1); then
+            id=$(docker create "$image:$tag" none)
+            mkdir -p "$HOME/.gradle"
+            docker cp "$id:/gradle-home/." "$HOME/.gradle/"
+            docker cp "$id:/workspace/." "$GITHUB_WORKSPACE/"
+            docker rm "$id" > /dev/null
+            echo "restored=true" >> "$GITHUB_OUTPUT"
+            echo "Restored $image:$tag in ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            # The pull's own message tells a missing image ("manifest unknown") from one this token may not read
+            echo "No image $image:$tag (${err//$'\n'/ }), so Gradle prepares Minecraft itself" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
+        fi
+
+        # Saving
+        if [ "$RESTORED" = true ]; then echo "Already restored, nothing to save"; exit 0; fi
+        if [ "$GITHUB_EVENT_NAME" != push ]; then echo "Only pushes save images"; exit 0; fi
+        SAVE_BRANCHES="${SAVE_BRANCHES:-^(api-[0-9]+|update/.+)\$}"
+        if ! [[ "$GITHUB_REF_NAME" =~ $SAVE_BRANCHES ]]; then echo "$GITHUB_REF_NAME does not save images"; exit 0; fi
+        ctx=$(mktemp -d)
+        mkdir -p "$ctx/gradle-home/caches" "$ctx/workspace"
+        for entry in $paths; do
+          case "$entry" in
+            gradle:*) src="$HOME/.gradle/caches/${entry#gradle:}"; dst="$ctx/gradle-home/caches/${entry#gradle:}" ;;
+            workspace:*) src="$GITHUB_WORKSPACE/${entry#workspace:}"; dst="$ctx/workspace/${entry#workspace:}" ;;
+          esac
+          if [ -d "$src" ]; then mkdir -p "$(dirname "$dst")"; cp -a "$src" "$dst"; fi
+        done
+        # Client assets are large and no build step here uses them
+        rm -rf "$ctx"/gradle-home/caches/*/assets "$ctx"/gradle-home/caches/*/v2/assets
+        printf 'FROM scratch\nLABEL org.opencontainers.image.source="https://github.com/%s"\nCOPY gradle-home/ /gradle-home/\nCOPY workspace/ /workspace/\n' \
+          "$GITHUB_REPOSITORY" > "$ctx/Dockerfile"
+        SECONDS=0
+        docker build -q -t "$image:$tag" "$ctx" > /dev/null
+        docker push -q "$image:$tag" > /dev/null
+        echo "Saved $image:$tag ($(docker image inspect "$image:$tag" --format '{{.Size}}' | awk '{printf "%.0f MB", $1/1e6}')) in ${SECONDS}s" \
+          | tee -a "$GITHUB_STEP_SUMMARY"
