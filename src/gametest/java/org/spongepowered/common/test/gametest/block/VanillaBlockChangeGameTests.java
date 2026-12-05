@@ -728,6 +728,8 @@ public final class VanillaBlockChangeGameTests {
         final Creeper creeper = new Creeper(EntityType.CREEPER, level);
         creeper.snapTo(center.getX() + 0.5, center.getY(), center.getZ() + 0.5);
         VanillaBlockChangeGameTests.limitExplosionRadius(helper, creeper);
+        // As GameTestHelper#spawn does: a creeper far from every player would despawn before it explodes
+        creeper.setPersistenceRequired();
 
         level.addFreshEntity(creeper);
         creeper.ignite();
