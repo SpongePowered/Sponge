@@ -30,7 +30,9 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.BlockAndLightGetter;
 import net.minecraft.world.level.CollisionGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.SignalGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -43,7 +45,9 @@ import org.spongepowered.api.block.entity.BlockEntity;
 import org.spongepowered.api.entity.Entity;
 import org.spongepowered.api.registry.Registry;
 import org.spongepowered.api.util.AABB;
+import org.spongepowered.api.util.Direction;
 import org.spongepowered.api.world.HeightType;
+import org.spongepowered.api.world.SignalType;
 import org.spongepowered.api.world.WorldType;
 import org.spongepowered.api.world.biome.Biome;
 import org.spongepowered.api.world.border.WorldBorder;
@@ -56,6 +60,8 @@ import org.spongepowered.api.world.volume.stream.VolumeStream;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.common.bridge.world.level.border.WorldBorderBridge;
+import org.spongepowered.common.util.DirectionUtil;
+import org.spongepowered.common.world.SpongeSignalType;
 import org.spongepowered.common.world.schematic.PaletteWrapper;
 import org.spongepowered.common.world.volume.VolumeStreamUtils;
 import org.spongepowered.math.vector.Vector3d;
@@ -203,6 +209,128 @@ public interface LevelReaderMixin_API<R extends Region<R>> extends Region<R> {
     @Override
     default VolumeStream<R, BlockEntity> blockEntityStream(final Vector3i min, final Vector3i max, final StreamOptions options) {
         return VolumeStreamUtils.<R>getBlockEntityStream((LevelReader) (Object) this, min, max, options);
+    }
+
+    // SignalAwareVolume
+    // This is the implementation for every Region that Sponge creates. A LevelReader is a SignalGetter, so we hand each
+    // query to vanilla.
+    // An API direction is the one a signal travels in as it leaves its emitter. Vanilla takes the opposite direction,
+    // from the receiver toward the emitter, and a neighbour scan steps in that same direction.
+
+    @Override
+    default boolean canConductSignal(final int x, final int y, final int z) {
+        final LevelReader level = (LevelReader) (Object) this;
+        final BlockPos pos = new BlockPos(x, y, z);
+        return level.getBlockState(pos).isRedstoneConductor(level, pos);
+    }
+
+    @Override
+    default boolean canEmitSignal(final SignalType type, final int x, final int y, final int z) {
+        Objects.requireNonNull(type, "type");
+        final net.minecraft.world.level.block.state.BlockState state = ((LevelReader) (Object) this).getBlockState(
+            new BlockPos(x, y, z)
+        );
+        if (type == SpongeSignalType.ANALOG) {
+            return state.hasAnalogOutputSignal();
+        }
+        if (type == SpongeSignalType.DIRECT
+            || type == SpongeSignalType.INDIRECT
+            || type == SpongeSignalType.COMPOSITE
+        ) {
+            return state.isSignalSource();
+        }
+        throw SpongeSignalType.unsupported(type);
+    }
+
+    @Override
+    default int signalFrom(final SignalType type, final int x, final int y, final int z, final Direction direction) {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(direction, "direction");
+        final LevelReader level = (LevelReader) (Object) this;
+        final BlockPos pos = new BlockPos(x, y, z);
+        if (type == SpongeSignalType.ANALOG) {
+            return this.impl$analogSignal(pos, DirectionUtil.getForOrThrow(direction));
+        }
+        final net.minecraft.core.Direction toward = DirectionUtil.getForOrThrow(direction).getOpposite();
+        if (type == SpongeSignalType.DIRECT) {
+            return level.getBlockState(pos).getSignal(level, pos, toward);
+        }
+        if (type == SpongeSignalType.INDIRECT) {
+            return level.getDirectSignal(pos, toward);
+        }
+        if (type == SpongeSignalType.COMPOSITE) {
+            return level.getSignal(pos, toward);
+        }
+        throw SpongeSignalType.unsupported(type);
+    }
+
+    @Override
+    default int highestSignalAt(final SignalType type, final int x, final int y, final int z) {
+        Objects.requireNonNull(type, "type");
+        final LevelReader level = (LevelReader) (Object) this;
+        final BlockPos pos = new BlockPos(x, y, z);
+        if (type == SpongeSignalType.INDIRECT) {
+            return level.getDirectSignalTo(pos);
+        }
+        if (type == SpongeSignalType.COMPOSITE) {
+            return level.getBestNeighborSignal(pos);
+        }
+        if (type != SpongeSignalType.ANALOG && type != SpongeSignalType.DIRECT) {
+            throw SpongeSignalType.unsupported(type);
+        }
+        int highest = 0;
+        for (final net.minecraft.core.Direction toward : SignalGetter.DIRECTIONS) {
+            final BlockPos neighbour = pos.relative(toward);
+            final int signal = type == SpongeSignalType.ANALOG
+                ? this.impl$analogSignal(neighbour, toward.getOpposite())
+                : level.getBlockState(neighbour).getSignal(level, neighbour, toward);
+            highest = Math.max(highest, signal);
+            if (highest >= 15) {
+                return 15;
+            }
+        }
+        return highest;
+    }
+
+    @Override
+    default boolean hasSignalAt(final SignalType type, final int x, final int y, final int z) {
+        Objects.requireNonNull(type, "type");
+        final LevelReader level = (LevelReader) (Object) this;
+        final BlockPos pos = new BlockPos(x, y, z);
+        if (type == SpongeSignalType.COMPOSITE) {
+            return level.hasNeighborSignal(pos);
+        }
+        if (type != SpongeSignalType.ANALOG && type != SpongeSignalType.DIRECT && type != SpongeSignalType.INDIRECT) {
+            throw SpongeSignalType.unsupported(type);
+        }
+        for (final net.minecraft.core.Direction toward : SignalGetter.DIRECTIONS) {
+            final BlockPos neighbour = pos.relative(toward);
+            final int signal;
+            if (type == SpongeSignalType.ANALOG) {
+                signal = this.impl$analogSignal(neighbour, toward.getOpposite());
+            } else if (type == SpongeSignalType.DIRECT) {
+                signal = level.getBlockState(neighbour).getSignal(level, neighbour, toward);
+            } else {
+                signal = level.getDirectSignal(neighbour, toward);
+            }
+            if (signal > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Gets the analog signal the position sends out of the given side. Vanilla only computes it in a level, and a
+    // generation region is not one.
+    private int impl$analogSignal(final BlockPos pos, final net.minecraft.core.Direction outgoing) {
+        final net.minecraft.world.level.block.state.BlockState state = ((LevelReader) (Object) this).getBlockState(pos);
+        if (!state.hasAnalogOutputSignal()) {
+            return 0;
+        }
+        if ((Object) this instanceof final Level level) {
+            return state.getAnalogOutputSignal(level, pos, outgoing);
+        }
+        throw new UnsupportedOperationException("Analog signal is only available in a level, not in " + this);
     }
 
 }
