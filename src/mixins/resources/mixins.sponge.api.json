@@ -533,8 +533,7 @@
     "minecraft.world.ticks.TickPriorityMixin_API",
     "service.permission.SubjectMixin_API",
     "tag.TaggableMixin",
-    "world.LocatableBlockMixin_API",
-    "world.volume.game.RegionMixin_API"
+    "world.LocatableBlockMixin_API"
   ],
   "client": [
     "minecraft.client.MinecraftMixin_API",

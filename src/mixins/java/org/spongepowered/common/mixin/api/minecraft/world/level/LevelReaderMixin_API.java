@@ -212,9 +212,8 @@ public interface LevelReaderMixin_API<R extends Region<R>> extends Region<R> {
     }
 
     // SignalAwareVolume
-    // This is the native implementation for every Region that Sponge creates. A LevelReader is a SignalGetter, so we
-    // hand each query to vanilla. LevelReader is more specific than Region, so these methods take precedence over the
-    // compatibility defaults in RegionMixin_API.
+    // This is the implementation for every Region that Sponge creates. A LevelReader is a SignalGetter, so we hand each
+    // query to vanilla.
     // An API direction is the one a signal travels in as it leaves its emitter. Vanilla takes the opposite direction,
     // from the receiver toward the emitter, and a neighbour scan steps in that same direction.
 

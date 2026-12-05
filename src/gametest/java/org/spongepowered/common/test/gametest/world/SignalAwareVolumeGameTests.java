@@ -31,7 +31,6 @@ import net.minecraft.world.Container;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ComparatorBlockEntity;
@@ -44,7 +43,6 @@ import org.spongepowered.api.util.Direction;
 import org.spongepowered.api.world.SignalType;
 import org.spongepowered.api.world.SignalTypes;
 import org.spongepowered.api.world.server.ServerWorld;
-import org.spongepowered.api.world.volume.game.Region;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestAssertions;
 import org.spongepowered.common.test.gametest.GameTestGroup;
@@ -52,23 +50,17 @@ import org.spongepowered.common.util.DirectionUtil;
 import org.spongepowered.common.util.VecHelper;
 import org.spongepowered.math.vector.Vector3i;
 
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Optional;
 
 
 /**
- * Tests for {@link org.spongepowered.api.world.volume.game.SignalAwareVolume} against vanilla redstone. We test both
- * implementations: the native one that every world uses, and the {@link Region} defaults that a Region built against
- * an older API inherits. A proxy that implements nothing but {@link Region} stands in for such a Region, and it reads
- * the test's world for everything else.
+ * Tests for {@link org.spongepowered.api.world.volume.game.SignalAwareVolume} against vanilla redstone, through the
+ * implementation that every world uses.
  *
  * <p>Each test builds its layout in the empty 3x3x3 structure. After its own checks, every test also sweeps the box
  * and one block around it. For every position, type and direction, the sweep asserts that the world answers as vanilla
- * does and that the Region defaults answer as the world does.</p>
+ * does.</p>
  *
  * <p>An API direction is the one a signal travels in as it leaves its emitter, which is the opposite of vanilla's.</p>
  */
@@ -105,37 +97,6 @@ public final class SignalAwareVolumeGameTests {
         final Optional<SignalType> analog = SignalTypes.registry().findValue(ResourceKey.sponge("analog"));
         GameTestAssertions.assertTrue(helper, analog.isPresent(), "sponge:analog is registered");
         GameTestAssertions.assertValueEqual(helper, analog.get(), SignalTypes.ANALOG.get(), "sponge:analog");
-        helper.succeed();
-    }
-
-    // Tests that a plugin's Region gets the Region defaults and that Sponge's worlds use their own implementation.
-    @GameTest
-    void regionDefaultsAreInPlace(final GameTestHelper helper) {
-        final Class<?>[] parameters = {SignalType.class, int.class, int.class, int.class, Direction.class};
-        final Method compat;
-        final Method nativeImpl;
-        try {
-            compat = Region.class.getMethod("signalFrom", parameters);
-            nativeImpl = LevelReader.class.getMethod("signalFrom", parameters);
-        } catch (final NoSuchMethodException e) {
-            throw new IllegalStateException(e);
-        }
-        GameTestAssertions.assertTrue(
-            helper,
-            compat.isDefault() && compat.getDeclaringClass() == Region.class,
-            "Region#signalFrom is not a Region default, so RegionMixin_API did not apply: " + compat
-        );
-        GameTestAssertions.assertTrue(
-            helper,
-            nativeImpl.getDeclaringClass() == LevelReader.class,
-            "LevelReader#signalFrom comes from " + nativeImpl.getDeclaringClass() + " instead of LevelReaderMixin_API"
-        );
-        final Region<?> plugin = SignalAwareVolumeGameTests.pluginRegion(helper);
-        GameTestAssertions.assertFalse(
-            helper,
-            plugin instanceof LevelReader,
-            "The plugin region is a LevelReader and skips the defaults"
-        );
         helper.succeed();
     }
 
@@ -224,7 +185,7 @@ public final class SignalAwareVolumeGameTests {
             world.hasSignalAt(SignalTypes.COMPOSITE, b),
             "has signal beside the stone"
         );
-        SignalAwareVolumeGameTests.assertMatchesVanillaAndCompat(helper);
+        SignalAwareVolumeGameTests.assertMatchesVanilla(helper);
 
         helper.setBlock(lever, on.setValue(BlockStateProperties.POWERED, false));
         GameTestAssertions.assertValueEqual(
@@ -244,7 +205,7 @@ public final class SignalAwareVolumeGameTests {
             world.hasSignalAt(SignalTypes.INDIRECT, s),
             "lever off, strong power at the stone"
         );
-        SignalAwareVolumeGameTests.assertMatchesVanillaAndCompat(helper);
+        SignalAwareVolumeGameTests.assertMatchesVanilla(helper);
         helper.succeed();
     }
 
@@ -301,7 +262,7 @@ public final class SignalAwareVolumeGameTests {
             15,
             "strong power above"
         );
-        SignalAwareVolumeGameTests.assertMatchesVanillaAndCompat(helper);
+        SignalAwareVolumeGameTests.assertMatchesVanilla(helper);
         helper.succeed();
     }
 
@@ -367,7 +328,7 @@ public final class SignalAwareVolumeGameTests {
             "redstone block strong"
         );
         GameTestAssertions.assertFalse(helper, world.canConductSignal(i), "a block of redstone doesn't conduct");
-        SignalAwareVolumeGameTests.assertMatchesVanillaAndCompat(helper);
+        SignalAwareVolumeGameTests.assertMatchesVanilla(helper);
         helper.succeed();
     }
 
@@ -437,7 +398,7 @@ public final class SignalAwareVolumeGameTests {
             world.hasSignalAt(SignalTypes.ANALOG, reader),
             "has analog signal beside the chest"
         );
-        SignalAwareVolumeGameTests.assertMatchesVanillaAndCompat(helper);
+        SignalAwareVolumeGameTests.assertMatchesVanilla(helper);
 
         // The comparator only reads the chest once it has updated, so we wait for its output.
         helper.succeedWhen(() -> {
@@ -456,116 +417,71 @@ public final class SignalAwareVolumeGameTests {
         });
     }
 
-    // Tests that the Region defaults give 0 analog signal where a block has none and refuse it where a block has some.
-    // Vanilla only computes analog signal in a level, and a plugin's Region is not one.
-    @GameTest
-    void analogSignalNeedsAWorld(final GameTestHelper helper) {
-        final BlockPos chest = new BlockPos(1, 1, 1);
-        helper.setBlock(chest, Blocks.CHEST);
-        final Region<?> plugin = SignalAwareVolumeGameTests.pluginRegion(helper);
-        final Vector3i c = VecHelper.toVector3i(helper.absolutePos(chest));
-        final Vector3i air = VecHelper.toVector3i(helper.absolutePos(new BlockPos(0, 2, 0)));
-        final Vector3i beside = VecHelper.toVector3i(helper.absolutePos(new BlockPos(2, 1, 1)));
-
-        GameTestAssertions.assertTrue(
-            helper,
-            plugin.canEmitSignal(SignalTypes.ANALOG, c),
-            "the chest has analog output"
-        );
-        GameTestAssertions.assertValueEqual(
-            helper,
-            plugin.signalFrom(SignalTypes.ANALOG, air, Direction.UP),
-            0,
-            "analog output of air"
-        );
-        SignalAwareVolumeGameTests.expectThrows(
-            helper,
-            UnsupportedOperationException.class,
-            () -> plugin.signalFrom(SignalTypes.ANALOG, c, Direction.UP),
-            "analog signal of a chest outside a level"
-        );
-        SignalAwareVolumeGameTests.expectThrows(
-            helper,
-            UnsupportedOperationException.class,
-            () -> plugin.highestSignalAt(SignalTypes.ANALOG, beside),
-            "analog signal beside a chest outside a level"
-        );
-        helper.succeed();
-    }
-
-    // Tests that both implementations reject bad arguments the same way.
+    // Tests that the world rejects bad arguments.
     @GameTest
     void invalidArgumentsAreRejected(final GameTestHelper helper) {
         final Vector3i p = VecHelper.toVector3i(helper.absolutePos(new BlockPos(1, 1, 1)));
         final SignalType unregistered = new SignalType() {
         };
-        final List<Region<?>> regions = List.of(
-            (ServerWorld) helper.getLevel(),
-            SignalAwareVolumeGameTests.pluginRegion(helper)
+        final ServerWorld world = (ServerWorld) helper.getLevel();
+        SignalAwareVolumeGameTests.expectThrows(
+            helper,
+            IllegalArgumentException.class,
+            () -> world.signalFrom(SignalTypes.DIRECT, p, Direction.NORTHEAST),
+            "a non-cardinal direction"
         );
-        for (final Region<?> region : regions) {
-            final String which = region instanceof LevelReader ? "world" : "Region defaults";
-            SignalAwareVolumeGameTests.expectThrows(
-                helper,
-                IllegalArgumentException.class,
-                () -> region.signalFrom(SignalTypes.DIRECT, p, Direction.NORTHEAST),
-                which + ": a non-cardinal direction"
-            );
-            SignalAwareVolumeGameTests.expectThrows(
-                helper,
-                IllegalArgumentException.class,
-                () -> region.signalFrom(SignalTypes.COMPOSITE, p, Direction.NONE),
-                which + ": no direction"
-            );
-            SignalAwareVolumeGameTests.expectThrows(
-                helper,
-                NullPointerException.class,
-                () -> region.signalFrom(SignalTypes.INDIRECT.get(), p.x(), p.y(), p.z(), null),
-                which + ": a null direction"
-            );
-            SignalAwareVolumeGameTests.expectThrows(
-                helper,
-                NullPointerException.class,
-                () -> region.highestSignalAt((SignalType) null, p.x(), p.y(), p.z()),
-                which + ": a null type"
-            );
-            SignalAwareVolumeGameTests.expectThrows(
-                helper,
-                IllegalArgumentException.class,
-                () -> region.canEmitSignal(unregistered, p),
-                which + ": canEmitSignal of an unregistered type"
-            );
-            SignalAwareVolumeGameTests.expectThrows(
-                helper,
-                IllegalArgumentException.class,
-                () -> region.signalFrom(unregistered, p, Direction.NORTH),
-                which + ": signalFrom of an unregistered type"
-            );
-            SignalAwareVolumeGameTests.expectThrows(
-                helper,
-                IllegalArgumentException.class,
-                () -> region.highestSignalAt(unregistered, p),
-                which + ": highestSignalAt of an unregistered type"
-            );
-            SignalAwareVolumeGameTests.expectThrows(
-                helper,
-                IllegalArgumentException.class,
-                () -> region.hasSignalAt(unregistered, p),
-                which + ": hasSignalAt of an unregistered type"
-            );
-        }
+        SignalAwareVolumeGameTests.expectThrows(
+            helper,
+            IllegalArgumentException.class,
+            () -> world.signalFrom(SignalTypes.COMPOSITE, p, Direction.NONE),
+            "no direction"
+        );
+        SignalAwareVolumeGameTests.expectThrows(
+            helper,
+            NullPointerException.class,
+            () -> world.signalFrom(SignalTypes.INDIRECT.get(), p.x(), p.y(), p.z(), null),
+            "a null direction"
+        );
+        SignalAwareVolumeGameTests.expectThrows(
+            helper,
+            NullPointerException.class,
+            () -> world.highestSignalAt((SignalType) null, p.x(), p.y(), p.z()),
+            "a null type"
+        );
+        SignalAwareVolumeGameTests.expectThrows(
+            helper,
+            IllegalArgumentException.class,
+            () -> world.canEmitSignal(unregistered, p),
+            "canEmitSignal of an unregistered type"
+        );
+        SignalAwareVolumeGameTests.expectThrows(
+            helper,
+            IllegalArgumentException.class,
+            () -> world.signalFrom(unregistered, p, Direction.NORTH),
+            "signalFrom of an unregistered type"
+        );
+        SignalAwareVolumeGameTests.expectThrows(
+            helper,
+            IllegalArgumentException.class,
+            () -> world.highestSignalAt(unregistered, p),
+            "highestSignalAt of an unregistered type"
+        );
+        SignalAwareVolumeGameTests.expectThrows(
+            helper,
+            IllegalArgumentException.class,
+            () -> world.hasSignalAt(unregistered, p),
+            "hasSignalAt of an unregistered type"
+        );
         helper.succeed();
     }
 
     /**
      * Asserts that the world answers as vanilla's own SignalGetter does at every position in the test box and one block
-     * around it. It also asserts that the Region defaults answer as the world does there, or refuse the analog signal
-     * that they can't compute.
+     * around it.
      */
-    private static void assertMatchesVanillaAndCompat(final GameTestHelper helper) {
+    private static void assertMatchesVanilla(final GameTestHelper helper) {
         final ServerLevel level = helper.getLevel();
         final ServerWorld world = (ServerWorld) helper.getLevel();
-        final Region<?> plugin = SignalAwareVolumeGameTests.pluginRegion(helper);
         final List<SignalType> directional = List.of(
             SignalTypes.DIRECT.get(),
             SignalTypes.INDIRECT.get(),
@@ -589,12 +505,6 @@ public final class SignalAwareVolumeGameTests {
                     );
                     GameTestAssertions.assertValueEqual(
                         helper,
-                        plugin.canConductSignal(px, py, pz),
-                        world.canConductSignal(px, py, pz),
-                        "Region defaults: conducts " + at
-                    );
-                    GameTestAssertions.assertValueEqual(
-                        helper,
                         world.highestSignalAt(SignalTypes.COMPOSITE.get(), px, py, pz),
                         level.getBestNeighborSignal(pos),
                         "composite highest " + at
@@ -614,24 +524,12 @@ public final class SignalAwareVolumeGameTests {
 
                     for (final SignalType type : directional) {
                         final String name = type.key(RegistryTypes.SIGNAL_TYPE).value();
-                        GameTestAssertions.assertValueEqual(
-                            helper,
-                            plugin.canEmitSignal(type, px, py, pz),
-                            world.canEmitSignal(type, px, py, pz),
-                            "Region defaults: " + name + " emits " + at
-                        );
                         final int highest = world.highestSignalAt(type, px, py, pz);
                         GameTestAssertions.assertValueEqual(
                             helper,
                             world.hasSignalAt(type, px, py, pz),
                             highest > 0,
                             name + " has vs highest " + at
-                        );
-                        GameTestAssertions.assertValueEqual(
-                            helper,
-                            plugin.highestSignalAt(type, px, py, pz),
-                            highest,
-                            "Region defaults: " + name + " highest " + at
                         );
                         for (final Direction direction : SignalAwareVolumeGameTests.CARDINALS) {
                             final net.minecraft.core.Direction toward = DirectionUtil.getFor(direction).getOpposite();
@@ -646,12 +544,6 @@ public final class SignalAwareVolumeGameTests {
                                 vanilla = level.getSignal(pos, toward);
                             }
                             GameTestAssertions.assertValueEqual(helper, signal, vanilla, from);
-                            GameTestAssertions.assertValueEqual(
-                                helper,
-                                plugin.signalFrom(type, px, py, pz, direction),
-                                signal,
-                                "Region defaults: " + from
-                            );
                         }
                     }
 
@@ -664,67 +556,15 @@ public final class SignalAwareVolumeGameTests {
                     );
                     GameTestAssertions.assertValueEqual(
                         helper,
-                        plugin.canEmitSignal(analog, px, py, pz),
-                        state.hasAnalogOutputSignal(),
-                        "Region defaults: analog emits " + at
-                    );
-                    GameTestAssertions.assertValueEqual(
-                        helper,
                         world.signalFrom(analog, px, py, pz, Direction.UP),
                         state.hasAnalogOutputSignal()
                             ? state.getAnalogOutputSignal(level, pos, net.minecraft.core.Direction.UP)
                             : 0,
                         "analog " + at
                     );
-                    if (state.hasAnalogOutputSignal()) {
-                        SignalAwareVolumeGameTests.expectThrows(
-                            helper,
-                            UnsupportedOperationException.class,
-                            () -> plugin.signalFrom(analog, px, py, pz, Direction.UP),
-                            "Region defaults: analog " + at
-                        );
-                    } else {
-                        GameTestAssertions.assertValueEqual(
-                            helper,
-                            plugin.signalFrom(analog, px, py, pz, Direction.UP),
-                            0,
-                            "Region defaults: analog " + at
-                        );
-                    }
                 }
             }
         }
-    }
-
-    /**
-     * Creates a Region like one that a plugin built against an API before 12.1 would implement. It is nothing but a
-     * {@link Region}, so it gets the signal methods from the Region defaults. Other methods read the test's world.
-     */
-    private static Region<?> pluginRegion(final GameTestHelper helper) {
-        final ServerWorld world = (ServerWorld) helper.getLevel();
-        final InvocationHandler handler = (proxy, method, args) -> {
-            if (method.getDeclaringClass() == Object.class) {
-                return switch (method.getName()) {
-                    case "equals" -> proxy == args[0];
-                    case "hashCode" -> System.identityHashCode(proxy);
-                    default -> "PluginRegion";
-                };
-            }
-            final Method resolved = Region.class.getMethod(method.getName(), method.getParameterTypes());
-            if (resolved.isDefault()) {
-                return InvocationHandler.invokeDefault(proxy, resolved, args);
-            }
-            try {
-                return method.invoke(world, args);
-            } catch (final InvocationTargetException e) {
-                throw e.getCause();
-            }
-        };
-        return (Region<?>) Proxy.newProxyInstance(
-            Region.class.getClassLoader(),
-            new Class<?>[] {Region.class},
-            handler
-        );
     }
 
     // Asserts that the action throws the given type of exception.
