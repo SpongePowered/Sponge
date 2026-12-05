@@ -11,6 +11,10 @@ jobs:
   build:
     uses: ./.github/workflows/common-run-build.yaml
     secrets: inherit
+    # Feature branches and pull requests may restore prepared Minecraft images but never save them
+    permissions:
+      contents: read
+      packages: read
   integrationTest:
     needs: build
     uses: ./.github/workflows/common-integration-test.yaml
