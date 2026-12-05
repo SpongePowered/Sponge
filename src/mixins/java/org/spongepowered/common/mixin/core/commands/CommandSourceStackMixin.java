@@ -31,6 +31,8 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.permissions.Permission;
+import net.minecraft.server.permissions.PermissionLevel;
 import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.util.TaskChainer;
 import net.minecraft.world.entity.Entity;
@@ -54,7 +56,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import org.spongepowered.common.SpongeCommon;
 import org.spongepowered.common.accessor.commands.CommandSourceStackAccessor;
 import org.spongepowered.common.accessor.world.entity.player.PlayerAccessor;
 import org.spongepowered.common.bridge.commands.CommandSourceBridge;
@@ -127,8 +128,12 @@ public abstract class CommandSourceStackMixin implements CommandSourceStackBridg
             }
         });
         this.permissions = (incoming) -> {
-            if (this.impl$potentialPermissionNode != null) {
-                final var opLevel = SpongeCommon.server().operatorUserPermissions().level();
+            // Datapack functions are compiled before the server exists, so the op level must come from the
+            // permission being checked and never from the server.
+            if (
+                this.impl$potentialPermissionNode != null
+                && incoming instanceof Permission.HasCommandLevel(final PermissionLevel opLevel)
+            ) {
                 final String perm = this.impl$potentialPermissionNode.get();
                 // This will register the permission with the first op level we retrieve.
                 if (this.impl$permissionService != null) {
