@@ -10,7 +10,7 @@ jobs:
   build:
     # Only run on PRs if the source branch is on someone else's repo
     if: "${{ github.event_name != 'pull_request' || github.repository != github.event.pull_request.head.repo.full_name }}"
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -19,12 +19,23 @@ jobs:
           - forge
           - neoforge
         include:
+          # What the prepared Minecraft image restores (.github/actions/minecraft-image) stays out of the Actions
+          # cache, which is too small to hold it for every branch. Keep these in step with the image's paths
           - project: vanilla
             gradleProject: SpongeVanilla
+            gradleHomeCacheExcludes: |
+              caches/VanillaGradle
           - project: forge
             gradleProject: SpongeForge
+            gradleHomeCacheExcludes: |
+              caches/VanillaGradle
+              caches/forge_gradle
+              caches/minecraftforge
           - project: neoforge
             gradleProject: SpongeNeo
+            gradleHomeCacheExcludes: |
+              caches/VanillaGradle
+              caches/neoformruntime
     steps:
       - name: setup
         id: setup
@@ -33,6 +44,7 @@ jobs:
         with:
           runtime_version: 21
           publishing_branch_regex: 'api-\d+'
+          gradle_home_cache_excludes: ${{ matrix.gradleHomeCacheExcludes }}
       - name: setup / cache minecraft dependencies
         uses: "actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf" # v4.2.2
         if: "!startsWith(github.ref, 'refs/heads/update/') || matrix.project == 'vanilla'"
@@ -40,9 +52,22 @@ jobs:
           path: |
             ${{ github.workspace}}/buildSrc/.gradle/
             ${{ github.workspace}}/.gradle/
-          key: "${{ runner.os }}-minecraft-${{ env.CACHE_REV }}-${{ hashFiles('**/*.gradle*') }}"
+            ${{ github.workspace}}/build-logic/.gradle/
+            ${{ github.workspace}}/build-logic/build/
+          key: "${{ runner.os }}-minecraft-${{ env.CACHE_REV }}-${{ hashFiles('**/*.gradle*', 'build-logic/src/**') }}"
           restore-keys: |
             ${{ runner.os }}-minecraft-${{ env.CACHE_REV }}-
+      # Preparing Minecraft takes minutes on a cold runner, so each platform starts from an image of the files it needs
+      - name: setup / prepared Minecraft
+        id: minecraft-image
+        # An image is an optimisation, so a failure to restore one must not fail the build
+        continue-on-error: true
+        if: "!startsWith(github.ref, 'refs/heads/update/') || matrix.project == 'vanilla'"
+        uses: ./.github/actions/minecraft-image
+        with:
+          mode: restore
+          platform: ${{ matrix.project }}
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: setup / environment
         if: "!startsWith(github.ref, 'refs/heads/update/') || matrix.project == 'vanilla'"
         run: |
@@ -80,6 +105,18 @@ jobs:
         run: ./gradlew -Pprojects=${{ matrix.project }},testplugins :${{ matrix.gradleProject }}:gameTest --stacktrace
         env:
           CI_SYSTEM: Github Actions
+      - name: save prepared Minecraft
+        # An image is an optimisation, so failing to save one must not fail the build
+        continue-on-error: true
+        if: "success() && (!startsWith(github.ref, 'refs/heads/update/') || matrix.project == 'vanilla')"
+        uses: ./.github/actions/minecraft-image
+        with:
+          mode: save
+          platform: ${{ matrix.project }}
+          restored: ${{ steps.minecraft-image.outputs.restored }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          # Unset in SpongePowered/Sponge. A fork can set it to try images on its own branches
+          save-branches: ${{ vars.CI_IMAGE_BRANCHES }}
       - name: Archive gametest results
         if: "failure() && (!startsWith(github.ref, 'refs/heads/update/') || matrix.project == 'vanilla')"
         uses: "actions/upload-artifact@5d5d22a31266ced268874388b861e4b58bb5c2f3" # v4.3.1
