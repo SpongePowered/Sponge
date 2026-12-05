@@ -30,6 +30,7 @@ import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.level.block.Blocks;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.Sponge;
+import org.spongepowered.api.data.Keys;
 import org.spongepowered.api.entity.EntityTypes;
 import org.spongepowered.api.event.EventListener;
 import org.spongepowered.api.event.entity.explosive.DetonateExplosiveEvent;
@@ -62,6 +63,8 @@ final class CreeperExplosions {
         final BlockPos position = helper.absolutePos(CreeperExplosions.CREEPER);
         final org.spongepowered.api.entity.living.monster.Creeper creeper = world.createEntity(EntityTypes.CREEPER,
             Vector3d.from(position.getX() + 0.5, position.getY(), position.getZ() + 0.5));
+        // As GameTestHelper#spawn does: a creeper far from every player would despawn before it explodes
+        creeper.offer(Keys.IS_PERSISTENT, true);
         GameTestAssertions.assertTrue(helper, world.spawnEntity(creeper), "The creeper didn't spawn");
         return (Creeper) creeper;
     }
