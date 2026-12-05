@@ -17,6 +17,9 @@ jobs:
   build:
     uses: ./.github/workflows/common-run-build.yaml
     secrets: inherit
+    permissions:
+      contents: read
+      packages: write
   integrationTest:
     needs: build
     uses: ./.github/workflows/common-integration-test.yaml
@@ -64,10 +67,22 @@ jobs:
           path: |
             ${{ github.workspace}}/buildSrc/.gradle/
             ${{ github.workspace}}/.gradle/
-          key: "${{ runner.os }}-minecraft-${{ env.CACHE_REV }}-${{ hashFiles('**/*.gradle*') }}"
+            ${{ github.workspace}}/build-logic/.gradle/
+            ${{ github.workspace}}/build-logic/build/
+          key: "${{ runner.os }}-minecraft-${{ env.CACHE_REV }}-${{ hashFiles('**/*.gradle*', 'build-logic/src/**') }}"
           restore-keys: |
             ${{ runner.os }}-minecraft-${{ env.CACHE_REV }}-
           # We don't need to run tests again, so we just publish
+      - name: setup / prepared Minecraft
+        # An image is an optimisation, so a failure to restore one must not fail the publish
+        continue-on-error: true
+        if: "!(matrix.skipUpdateBranch && startsWith(github.ref, 'refs/heads/update/'))"
+        uses: ./.github/actions/minecraft-image
+        with:
+          mode: restore
+          # The common publish also configures the root project, which needs VanillaGradle's files
+          platform: ${{ matrix.project == 'common' && 'vanilla' || matrix.project }}
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: setup / workspace
         if: "!(matrix.skipUpdateBranch && startsWith(github.ref, 'refs/heads/update/'))"
         run: |
