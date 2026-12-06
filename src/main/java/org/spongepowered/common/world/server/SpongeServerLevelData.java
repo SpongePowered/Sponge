@@ -27,8 +27,10 @@ package org.spongepowered.common.world.server;
 import com.google.common.collect.BiMap;
 import com.google.common.collect.HashBiMap;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.levelgen.WorldGenSettings;
 import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.saveddata.WeatherData;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.ResourceKey;
 import org.spongepowered.common.config.inheritable.InheritableConfigHandle;
@@ -45,6 +47,8 @@ public final class SpongeServerLevelData {
     private final BiMap<Integer, UUID> playerUniqueIds = HashBiMap.create();
     private @Nullable InheritableConfigHandle<WorldConfig> configAdapter;
     private WorldOptions worldGenOptions;
+    private @Nullable GameRules unloadedGameRules;
+    private @Nullable WeatherData unloadedWeatherData;
 
     public SpongeServerLevelData() {
     }
@@ -97,6 +101,30 @@ public final class SpongeServerLevelData {
 
     public void setConfigAdapter(final InheritableConfigHandle<WorldConfig> adapter) {
         this.configAdapter = adapter;
+    }
+
+    /**
+     * Gets the game rules the properties hold while the world has no level. The level takes them over once it is
+     * constructed. Saving the properties of a world that is not loaded saves them only once they have changed.
+     */
+    public @Nullable GameRules unloadedGameRules() {
+        return this.unloadedGameRules;
+    }
+
+    public void setUnloadedGameRules(final @Nullable GameRules gameRules) {
+        this.unloadedGameRules = gameRules;
+    }
+
+    /**
+     * Gets the weather the properties hold while the world has no level. The level takes it over once it is
+     * constructed. Saving the properties of a world that is not loaded saves it only once it has changed.
+     */
+    public @Nullable WeatherData unloadedWeatherData() {
+        return this.unloadedWeatherData;
+    }
+
+    public void setUnloadedWeatherData(final @Nullable WeatherData weatherData) {
+        this.unloadedWeatherData = weatherData;
     }
 
 }

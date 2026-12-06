@@ -129,6 +129,7 @@ import org.spongepowered.asm.mixin.injection.callback.LocalCapture;
 import org.spongepowered.common.SpongeCommon;
 import org.spongepowered.common.accessor.world.entity.MobAccessor;
 import org.spongepowered.common.accessor.world.entity.item.FallingBlockEntityAccessor;
+import org.spongepowered.common.accessor.world.level.GameRulesAccessor;
 import org.spongepowered.common.block.SpongeBlockSnapshot;
 import org.spongepowered.common.bridge.data.VanishableBridge;
 import org.spongepowered.common.bridge.server.level.ServerLevelBridge;
@@ -195,6 +196,7 @@ public abstract class ServerLevelMixin extends LevelMixin implements ServerLevel
     private boolean impl$isManualSave = false;
     private long impl$preTickTime = 0L;
     @Unique private @Nullable GameRules impl$gameRules;
+    @Unique private @Nullable WeatherData impl$weatherData;
 
     /**
      * Initializes per-world {@link WeatherData} via vanilla's {@link SavedDataStorage}.
@@ -211,7 +213,7 @@ public abstract class ServerLevelMixin extends LevelMixin implements ServerLevel
         at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;getWeatherData()Lnet/minecraft/world/level/saveddata/WeatherData;")
     )
     private WeatherData impl$initPerWorldWeatherData(final MinecraftServer instance, final Operation<WeatherData> original) {
-        return this.shadow$getDataStorage().computeIfAbsent(WeatherData.TYPE);
+        return this.impl$perWorldWeatherData();
     }
 
     /**
@@ -224,7 +226,26 @@ public abstract class ServerLevelMixin extends LevelMixin implements ServerLevel
         at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;getWeatherData()Lnet/minecraft/world/level/saveddata/WeatherData;")
     )
     private WeatherData impl$usePerWorldWeatherData(final MinecraftServer instance, final Operation<WeatherData> original) {
-        return this.shadow$getDataStorage().computeIfAbsent(WeatherData.TYPE);
+        return this.impl$perWorldWeatherData();
+    }
+
+    /**
+     * Gets this world's weather from its saved data, and keeps it since vanilla reads it every tick. The world first
+     * takes over the weather its properties were given before it was constructed, so that the level uses and saves it.
+     */
+    private WeatherData impl$perWorldWeatherData() {
+        if (this.impl$weatherData == null) {
+            final SpongeServerLevelData spongeData = ((ServerLevelDataBridge) this.serverLevelData).bridge$spongeData();
+            final @Nullable WeatherData unloaded = spongeData.unloadedWeatherData();
+            if (unloaded != null) {
+                spongeData.setUnloadedWeatherData(null);
+                this.shadow$getDataStorage().set(WeatherData.TYPE, unloaded);
+                this.impl$weatherData = unloaded;
+            } else {
+                this.impl$weatherData = this.shadow$getDataStorage().computeIfAbsent(WeatherData.TYPE);
+            }
+        }
+        return this.impl$weatherData;
     }
 
     /**
@@ -241,6 +262,16 @@ public abstract class ServerLevelMixin extends LevelMixin implements ServerLevel
     )
     private GameRules impl$perWorldGameRules(final MinecraftServer instance, final Operation<GameRules> original) {
         if (this.impl$gameRules == null) {
+            final SpongeServerLevelData spongeData = ((ServerLevelDataBridge) this.serverLevelData).bridge$spongeData();
+            final @Nullable GameRules unloaded = spongeData.unloadedGameRules();
+            if (unloaded != null) {
+                // We take over the game rules the world's properties were given before it was constructed
+                spongeData.setUnloadedGameRules(null);
+                this.shadow$getDataStorage().set(GameRuleMap.TYPE, ((GameRulesAccessor) unloaded).accessor$rules());
+                this.impl$gameRules = unloaded;
+                return unloaded;
+            }
+
             final GameRuleMap perWorldMap = this.shadow$getDataStorage().computeIfAbsent(GameRuleMap.TYPE);
             final boolean isNewWorld = perWorldMap.size() == 0;
             this.impl$gameRules = new GameRules(
@@ -313,6 +344,9 @@ public abstract class ServerLevelMixin extends LevelMixin implements ServerLevel
         }
 
         this.impl$levelSave = storage;
+        // Reading the game rules and weather makes the world take over those its properties were given before it was
+        // constructed, so it saves them even if nothing else reads them before it unloads
+        ((ServerLevel) (Object) this).getGameRules();
         this.impl$prevWeather = SpongeWeather.of(this.shadow$getWeatherData());
         ((LevelTicksBridge<?>) this.blockTicks).bridge$level((ServerLevel) (Object) this);
         ((LevelTicksBridge<?>) this.fluidTicks).bridge$level((ServerLevel) (Object) this);
