@@ -24,6 +24,7 @@
  */
 package org.spongepowered.common.adventure;
 
+import net.kyori.adventure.platform.modcommon.impl.AdventureCommon;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.checkerframework.checker.nullness.qual.NonNull;
 
@@ -35,7 +36,7 @@ public final class LegacyComponentSerializerProviderImpl implements LegacyCompon
     public @NonNull LegacyComponentSerializer legacyAmpersand() {
         return LegacyComponentSerializer.builder()
           .character(LegacyComponentSerializer.AMPERSAND_CHAR)
-          .flattener(ComponentFlattenerProvider.INSTANCE)
+          .flattener(AdventureCommon.FLATTENER)
           .build();
     }
 
@@ -43,14 +44,12 @@ public final class LegacyComponentSerializerProviderImpl implements LegacyCompon
     public @NonNull LegacyComponentSerializer legacySection() {
         return LegacyComponentSerializer.builder()
           .character(LegacyComponentSerializer.SECTION_CHAR)
-          .flattener(ComponentFlattenerProvider.INSTANCE)
+          .flattener(AdventureCommon.FLATTENER)
           .build();
     }
 
     @Override
     public @NonNull Consumer<LegacyComponentSerializer.Builder> legacy() {
-        return builder -> {
-            builder.flattener(ComponentFlattenerProvider.INSTANCE);
-        };
+        return builder -> builder.flattener(AdventureCommon.FLATTENER);
     }
 }

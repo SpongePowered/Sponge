@@ -33,6 +33,7 @@ import io.netty.util.AttributeKey;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.key.Key;
+import net.kyori.adventure.platform.modcommon.impl.AdventureCommon;
 import net.kyori.adventure.serializer.configurate4.ConfigurateComponentSerializer;
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.BlockNBTComponent;
@@ -940,7 +941,7 @@ public final class SpongeAdventure {
 
         @Override
         public ComponentFlattener flattener() {
-            return ComponentFlattenerProvider.INSTANCE;
+            return AdventureCommon.FLATTENER;
         }
 
         @Override
