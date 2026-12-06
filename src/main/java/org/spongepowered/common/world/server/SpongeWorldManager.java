@@ -57,6 +57,8 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.gamerules.GameRuleMap;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.levelgen.DebugLevelSource;
 import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.levelgen.PatrolSpawner;
@@ -67,6 +69,7 @@ import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import net.minecraft.world.level.saveddata.WeatherData;
 import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
@@ -92,6 +95,7 @@ import org.spongepowered.api.world.server.WorldManager;
 import org.spongepowered.api.world.server.storage.ServerWorldProperties;
 import org.spongepowered.common.SpongeCommon;
 import org.spongepowered.common.accessor.server.MinecraftServerAccessor;
+import org.spongepowered.common.accessor.world.level.GameRulesAccessor;
 import org.spongepowered.common.bridge.core.MappedRegistryBridge;
 import org.spongepowered.common.bridge.world.level.chunk.storage.IOWorkerBridge;
 import org.spongepowered.common.bridge.world.level.dimension.LevelStemBridge;
@@ -463,6 +467,24 @@ public class SpongeWorldManager implements WorldManager {
             }
             if (properties != null) {
                 registryData.store(properties, true);
+                // We save the game rules and weather the properties hold, where the world's level reads them, but only
+                // once they changed, so a world that was never loaded keeps taking the server's rules. This runs off
+                // the server thread, so we save copies and leave the properties' own data marked as changed
+                final SpongeServerLevelData spongeData = ((PrimaryLevelDataBridge) properties).bridge$spongeData();
+                final @Nullable GameRules gameRules = spongeData.unloadedGameRules();
+                if (gameRules != null && ((GameRulesAccessor) gameRules).accessor$rules().isDirty()) {
+                    storage.set(GameRuleMap.TYPE, GameRuleMap.copyOf(((GameRulesAccessor) gameRules).accessor$rules()));
+                }
+                final @Nullable WeatherData weatherData = spongeData.unloadedWeatherData();
+                if (weatherData != null && weatherData.isDirty()) {
+                    storage.set(WeatherData.TYPE, new WeatherData(
+                        weatherData.getClearWeatherTime(),
+                        weatherData.getRainTime(),
+                        weatherData.getThunderTime(),
+                        weatherData.isRaining(),
+                        weatherData.isThundering()
+                    ));
+                }
             }
         }
     }
@@ -755,6 +777,11 @@ public class SpongeWorldManager implements WorldManager {
             }
 
             this.worlds.remove(registryKey);
+            // The properties can outlive the world. We drop any game rules or weather they were given while the level
+            // was being constructed, which it never took over, so they read what the level saved instead
+            final SpongeServerLevelData spongeData = ((ServerLevelDataBridge) level.getLevelData()).bridge$spongeData();
+            spongeData.setUnloadedGameRules(null);
+            spongeData.setUnloadedWeatherData(null);
 
             return CompletableFuture.completedFuture(true);
         }, SpongeCommon.server());
@@ -888,7 +915,11 @@ public class SpongeWorldManager implements WorldManager {
         return new SavedDataStorage(dataFolder, this.server.getFixerUpper(), this.server.registryAccess());
     }
 
-    private <T extends SavedData> @Nullable T savedData(final net.minecraft.resources.ResourceKey<Level> registryKey, final SavedDataType<T> type) {
+    /** Reads the saved data of an unloaded world. A loaded world keeps its own, which can be newer than the files. */
+    public <T extends SavedData> @Nullable T savedData(
+        final net.minecraft.resources.ResourceKey<Level> registryKey,
+        final SavedDataType<T> type
+    ) {
         // We only read from it, so closing it has nothing to save
         try (final SavedDataStorage storage = this.dataStorage(registryKey)) {
             return storage.get(type);
