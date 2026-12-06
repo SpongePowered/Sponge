@@ -125,7 +125,7 @@ public final class WorldPropertiesData {
                         .get(h -> (WorldGenerationConfig) h.bridge$spongeData().worldGenOptions())
                 .asMutable(ServerLevelDataBridge.class)
                     .create(Keys.WEATHER)
-                        .get(h -> SpongeWeather.of(h.bridge$level().getWeatherData()))
+                        .get(h -> SpongeWeather.of(h.bridge$weatherData()))
                         .set(SpongeWeather::apply)
         ;
     }

@@ -79,7 +79,7 @@ public final class SpongeWeather implements Weather {
     }
 
     public static void apply(final ServerLevelDataBridge levelData, final Weather weather) {
-        final var weatherData = levelData.bridge$level().getWeatherData();
+        final var weatherData = levelData.bridge$weatherData();
         final int time = SpongeTicks.toSaturatedIntOrInfinite(weather.remainingDuration());
         final WeatherType type = weather.type();
         if (type == WeatherTypes.CLEAR.get()) {

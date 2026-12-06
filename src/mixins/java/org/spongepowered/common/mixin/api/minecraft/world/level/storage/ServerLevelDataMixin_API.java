@@ -84,10 +84,11 @@ public interface ServerLevelDataMixin_API extends ServerWorldProperties {
     }
 
     @Override
-    default <V> V gameRule(GameRule<V> gameRule) {
-        final var value = ((ServerLevelDataBridge) this).bridge$level().getGameRules().get((net.minecraft.world.level.gamerules.GameRule<?>) (Object) Objects.requireNonNull(gameRule,
-            "gameRule"));
-        return (V) value;
+    default <V> V gameRule(final GameRule<V> gameRule) {
+        Objects.requireNonNull(gameRule, "gameRule");
+
+        return ((ServerLevelDataBridge) this).bridge$gameRules()
+            .get((net.minecraft.world.level.gamerules.GameRule<V>) (Object) gameRule);
     }
 
     @Override
@@ -95,12 +96,19 @@ public interface ServerLevelDataMixin_API extends ServerWorldProperties {
         Objects.requireNonNull(gameRule, "gameRule");
         Objects.requireNonNull(value, "value");
 
-        ((ServerLevelDataBridge) this).bridge$level().getGameRules().set((net.minecraft.world.level.gamerules.GameRule<V>) (Object) gameRule, value, SpongeCommon.server());
+        final ServerLevelDataBridge bridge = (ServerLevelDataBridge) this;
+        // The server updates its players and levels for some rules, so only a loaded world tells it of the change
+        bridge.bridge$gameRules().set(
+            (net.minecraft.world.level.gamerules.GameRule<V>) (Object) gameRule,
+            value,
+            bridge.bridge$level() == null ? null : SpongeCommon.server()
+        );
     }
 
     @Override
     default Map<GameRule<?>, ?> gameRules() {
-        final GameRuleMap rules = ((GameRulesAccessor) ((ServerLevelDataBridge) this).bridge$level().getGameRules()).accessor$rules();
+        final GameRuleMap rules = ((GameRulesAccessor) ((ServerLevelDataBridge) this).bridge$gameRules())
+            .accessor$rules();
         final Map<GameRule<?>, Object> apiRules = new HashMap<>();
         for (final var rule : rules.keySet()) {
             final GameRule<?> key = (GameRule<?>) (Object) rule;
@@ -168,6 +176,9 @@ public interface ServerLevelDataMixin_API extends ServerWorldProperties {
 
     private @Nullable WanderingTraderData api$wanderingTraderData() {
         final var level = ((ServerLevelDataBridge) this).bridge$level();
+        if (level == null) {
+            return null;
+        }
         for (final CustomSpawner spawner : ((ServerLevelAccessor) level).accessor$customSpawners()) {
             if (spawner instanceof WanderingTraderSpawnerAccessor wtsa) {
                 return wtsa.invoker$getTraderData();
@@ -188,7 +199,8 @@ public interface ServerLevelDataMixin_API extends ServerWorldProperties {
 
     @Override
     default MinecraftDayTime dayTime() {
-        final var clockstate = ((ServerLevelDataBridge) this).bridge$level().clockManager().packState().clocks().get(WorldClocks.OVERWORLD);
+        // Every level uses the server's clocks, so a world without a level has the same time
+        final var clockstate = SpongeCommon.server().clockManager().packState().clocks().get(WorldClocks.OVERWORLD);
         if (clockstate == null) {
             return new SpongeMinecraftDayTime(0);
         }
