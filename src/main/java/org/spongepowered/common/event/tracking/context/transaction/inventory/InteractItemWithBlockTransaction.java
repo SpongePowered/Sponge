@@ -29,13 +29,16 @@ import net.minecraft.server.level.ServerPlayer;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.block.BlockSnapshot;
+import org.spongepowered.api.entity.living.player.Player;
 import org.spongepowered.api.event.Cause;
 import org.spongepowered.api.event.CauseStackManager;
 import org.spongepowered.api.event.Event;
+import org.spongepowered.api.event.EventContextKeys;
 import org.spongepowered.api.event.SpongeEventFactory;
 import org.spongepowered.api.event.block.InteractBlockEvent;
 import org.spongepowered.api.util.Direction;
 import org.spongepowered.api.util.Tristate;
+import org.spongepowered.common.bridge.world.entity.PlatformEntityBridge;
 import org.spongepowered.common.event.tracking.BlockChangeFlagManager;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
@@ -83,7 +86,12 @@ public class InteractItemWithBlockTransaction extends CompositeTransaction<Inter
         @Nullable GameTransaction<@NonNull ?> parent
     ) {
         return Optional.of((context, frame) -> {
-            frame.pushCause(this.player);
+            // A fake player is named in the context alone, as in the pre event of its click
+            if (((PlatformEntityBridge) this.player).bridge$isFakePlayer()) {
+                frame.addContext(EventContextKeys.FAKE_PLAYER, (Player) this.player);
+            } else {
+                frame.pushCause(this.player);
+            }
         });
     }
 

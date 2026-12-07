@@ -34,6 +34,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -44,15 +46,32 @@ import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.spongepowered.api.Sponge;
+import org.spongepowered.api.block.entity.BlockEntity;
+import org.spongepowered.api.data.Keys;
+import org.spongepowered.api.event.Event;
+import org.spongepowered.api.event.EventContextKeys;
+import org.spongepowered.api.event.EventListener;
+import org.spongepowered.api.event.block.ChangeBlockEvent;
+import org.spongepowered.api.event.block.InteractBlockEvent;
+import org.spongepowered.api.event.item.inventory.ChangeInventoryEvent;
+import org.spongepowered.api.event.item.inventory.InteractItemEvent;
+import org.spongepowered.api.world.server.ServerWorld;
 import org.spongepowered.common.event.tracking.TrackingUtil;
+import org.spongepowered.common.test.gametest.EventRecorder;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
+import org.spongepowered.common.test.gametest.SpongeGameTests;
 import org.spongepowered.common.test.gametest.player.Clicks;
 import org.spongepowered.common.test.gametest.player.InteractSecondaryGameTests;
+import org.spongepowered.common.util.VecHelper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -131,6 +150,220 @@ public final class InteractionModGameTests {
             helper.assertValueEqual(level.capturedBlockSnapshots, List.of(), "captured snapshots");
             helper.succeed();
         });
+    }
+
+    // Plugins tell the click of a mod's fake player from a player's by the fake player context. Every event of a fake
+    // player's click carries that context, and none of them names the fake player as a cause.
+    @GameTest
+    void fakePlayerClickIsReportedAsFake(final GameTestHelper helper) {
+        helper.setBlock(InteractionModGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        helper.setBlock(InteractionModGameTests.BLOCK_ENTITY, Blocks.BEACON);
+        final ServerPlayer fakePlayer = FakePlayerFactory.get(
+            helper.getLevel(),
+            new GameProfile(UUID.randomUUID(), "[fake]")
+        );
+        fakePlayer.moveTo(Vec3.atBottomCenterOf(helper.absolutePos(InteractionModGameTests.NORTH_EDGE)));
+        fakePlayer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STONE, 2));
+        final BlockPos floor = helper.absolutePos(InteractionModGameTests.FLOOR);
+        helper.runAfterDelay(1, () -> {
+            final List<String> inContext = new ArrayList<>();
+            final List<String> asCause = new ArrayList<>();
+            final EventListener<Event> clicks = event -> {
+                if (event.context().get(EventContextKeys.FAKE_PLAYER).orElse(null) == fakePlayer) {
+                    inContext.add(EventRecorder.apiName(event));
+                }
+                if (event.cause().contains(fakePlayer)) {
+                    asCause.add(EventRecorder.apiName(event));
+                }
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Pre.class, clicks);
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, clicks);
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, clicks);
+            SpongeGameTests.listen(ChangeInventoryEvent.class, clicks);
+            try {
+                TrackingUtil.tickTileEntity(helper.getBlockEntity(InteractionModGameTests.BLOCK_ENTITY), () -> {
+                    fakePlayer.gameMode.useItemOn(
+                        fakePlayer,
+                        helper.getLevel(),
+                        fakePlayer.getMainHandItem(),
+                        InteractionHand.MAIN_HAND,
+                        new BlockHitResult(Vec3.atCenterOf(floor).add(0.0, 0.5, 0.0), Direction.UP, floor, false)
+                    );
+                });
+            } finally {
+                Sponge.eventManager().unregisterListeners(clicks);
+            }
+
+            helper.assertValueEqual(
+                inContext,
+                List.of(
+                    "InteractBlockEvent.Secondary.Pre",
+                    "InteractBlockEvent.Secondary.Post",
+                    "ChangeBlockEvent.All",
+                    "ChangeInventoryEvent"
+                ),
+                "events with the fake player in the fake player context"
+            );
+            helper.assertValueEqual(asCause, List.of(), "events with the fake player as a cause");
+            helper.succeed();
+        });
+    }
+
+    // Plugins look up who placed a block to decide who may change it. A block that a mod's fake player places
+    // belongs to the owner of the ticking block entity, as the blocks do that its tick places without a player.
+    @GameTest
+    void fakePlayerPlacementBelongsToTheOwnerOfTheBlockEntity(final GameTestHelper helper) {
+        helper.setBlock(InteractionModGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        helper.setBlock(InteractionModGameTests.BLOCK_ENTITY, Blocks.BEACON);
+        final UUID owner = UUID.randomUUID();
+        final BlockEntity beacon = (BlockEntity) helper.getBlockEntity(InteractionModGameTests.BLOCK_ENTITY);
+        beacon.offer(Keys.CREATOR, owner);
+        beacon.offer(Keys.NOTIFIER, owner);
+        final ServerPlayer fakePlayer = FakePlayerFactory.get(
+            helper.getLevel(),
+            new GameProfile(UUID.randomUUID(), "[fake]")
+        );
+        fakePlayer.moveTo(Vec3.atBottomCenterOf(helper.absolutePos(InteractionModGameTests.NORTH_EDGE)));
+        fakePlayer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STONE, 2));
+        final BlockPos floor = helper.absolutePos(InteractionModGameTests.FLOOR);
+        final BlockPos center = helper.absolutePos(InteractionModGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            TrackingUtil.tickTileEntity(helper.getBlockEntity(InteractionModGameTests.BLOCK_ENTITY), () -> {
+                fakePlayer.gameMode.useItemOn(
+                    fakePlayer,
+                    helper.getLevel(),
+                    fakePlayer.getMainHandItem(),
+                    InteractionHand.MAIN_HAND,
+                    new BlockHitResult(Vec3.atCenterOf(floor).add(0.0, 0.5, 0.0), Direction.UP, floor, false)
+                );
+            });
+
+            helper.assertBlockPresent(Blocks.STONE, InteractionModGameTests.CENTER);
+            helper.assertValueEqual(
+                ((ServerWorld) helper.getLevel()).location(VecHelper.toVector3i(center)).get(Keys.CREATOR),
+                Optional.of(owner),
+                "creator of the placed stone"
+            );
+            helper.succeed();
+        });
+    }
+
+    // Modular Routers and Cyclic also use an item at no block with their own fake player from a block entity's tick.
+    // They call the game mode for it and no packet is handled. Sponge posts the composite event of that use as it does
+    // for a player's click, with the fake player in its context and with the same children.
+    @GameTest
+    void fakePlayerUsesAnItemFromABlockEntityTick(final GameTestHelper helper) {
+        helper.setBlock(InteractionModGameTests.BLOCK_ENTITY, Blocks.BEACON);
+        final ServerPlayer fakePlayer = FakePlayerFactory.get(
+            helper.getLevel(),
+            new GameProfile(UUID.randomUUID(), "[fake]")
+        );
+        fakePlayer.moveTo(Vec3.atBottomCenterOf(helper.absolutePos(InteractionModGameTests.NORTH_EDGE)));
+        fakePlayer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SNOWBALL, 2));
+        helper.runAfterDelay(1, () -> {
+            final List<List<String>> childrenOfPosts = new ArrayList<>();
+            final List<Object> fakePlayers = new ArrayList<>();
+            final EventListener<InteractItemEvent.Secondary.Post> posts = event -> {
+                childrenOfPosts.add(event.children().stream().map(EventRecorder::apiName).toList());
+                fakePlayers.add(event.context().get(EventContextKeys.FAKE_PLAYER).orElse(null));
+            };
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, posts);
+            try {
+                TrackingUtil.tickTileEntity(helper.getBlockEntity(InteractionModGameTests.BLOCK_ENTITY), () -> {
+                    fakePlayer.gameMode.useItem(
+                        fakePlayer,
+                        helper.getLevel(),
+                        fakePlayer.getMainHandItem(),
+                        InteractionHand.MAIN_HAND
+                    );
+                });
+            } finally {
+                Sponge.eventManager().unregisterListeners(posts);
+            }
+
+            helper.assertValueEqual(
+                childrenOfPosts,
+                List.of(List.of("SpawnEntityEvent", "ChangeInventoryEvent")),
+                "children of each post event"
+            );
+            helper.assertValueEqual(fakePlayers, List.of(fakePlayer), "fake players in the context of the post events");
+            helper.assertEntityPresent(EntityType.SNOWBALL);
+            helper.assertValueEqual(fakePlayer.getMainHandItem().getCount(), 1, "snowballs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the composite event of a fake player's use at no block has the thrown snowball removed,
+    // and the mod's fake player keeps the snowball
+    @GameTest
+    void cancelledItemUseOfAFakePlayerGivesTheItemBack(final GameTestHelper helper) {
+        helper.setBlock(InteractionModGameTests.BLOCK_ENTITY, Blocks.BEACON);
+        final ServerPlayer fakePlayer = FakePlayerFactory.get(
+            helper.getLevel(),
+            new GameProfile(UUID.randomUUID(), "[fake]")
+        );
+        fakePlayer.moveTo(Vec3.atBottomCenterOf(helper.absolutePos(InteractionModGameTests.NORTH_EDGE)));
+        fakePlayer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SNOWBALL, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger posts = new AtomicInteger();
+            final EventListener<InteractItemEvent.Secondary.Post> cancellation = event -> {
+                posts.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, cancellation);
+            try {
+                Clicks.useHeldItemInTickOf(helper, fakePlayer, InteractionModGameTests.BLOCK_ENTITY);
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(posts.get(), 1, "number of post events");
+            helper.assertEntityNotPresent(EntityType.SNOWBALL);
+            helper.assertValueEqual(fakePlayer.getMainHandItem().getCount(), 2, "snowballs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // Plugins look up who made an entity to decide what it may do. A snowball that a mod's fake player throws
+    // belongs to the owner of the ticking block entity, as the blocks do that the fake player places.
+    @GameTest
+    void fakePlayerThrownSnowballBelongsToTheOwnerOfTheBlockEntity(final GameTestHelper helper) {
+        helper.setBlock(InteractionModGameTests.BLOCK_ENTITY, Blocks.BEACON);
+        final UUID owner = UUID.randomUUID();
+        final BlockEntity beacon = (BlockEntity) helper.getBlockEntity(InteractionModGameTests.BLOCK_ENTITY);
+        beacon.offer(Keys.CREATOR, owner);
+        beacon.offer(Keys.NOTIFIER, owner);
+        final ServerPlayer fakePlayer = FakePlayerFactory.get(
+            helper.getLevel(),
+            new GameProfile(UUID.randomUUID(), "[fake]")
+        );
+        fakePlayer.moveTo(Vec3.atBottomCenterOf(helper.absolutePos(InteractionModGameTests.NORTH_EDGE)));
+        fakePlayer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SNOWBALL, 2));
+        helper.runAfterDelay(1, () -> {
+            Clicks.useHeldItemInTickOf(helper, fakePlayer, InteractionModGameTests.BLOCK_ENTITY);
+
+            final List<Optional<UUID>> creators = helper.getEntities(EntityType.SNOWBALL).stream()
+                .map(snowball -> ((org.spongepowered.api.entity.Entity) snowball).get(Keys.CREATOR))
+                .toList();
+            helper.assertValueEqual(creators, List.of(Optional.of(owner)), "creators of the thrown snowballs");
+            helper.succeed();
+        });
+    }
+
+    // A mod's fake player drops what it cannot hold, such as a filled bucket when its inventory is full. Plain
+    // NeoForge spawns the dropped item at the player.
+    @GameTest
+    void fakePlayerDropsAnItem(final GameTestHelper helper) {
+        final ServerPlayer fakePlayer = FakePlayerFactory.get(
+            helper.getLevel(),
+            new GameProfile(UUID.randomUUID(), "[fake]")
+        );
+        fakePlayer.moveTo(Vec3.atBottomCenterOf(helper.absolutePos(InteractionModGameTests.NORTH_EDGE)));
+        final @Nullable ItemEntity dropped = fakePlayer.drop(new ItemStack(Items.STONE, 2), false);
+
+        helper.assertTrue(dropped != null, "Expected the drop to make an item entity");
+        helper.assertItemEntityCountIs(Items.STONE, InteractionModGameTests.NORTH_EDGE, 2.0, 2);
+        helper.succeed();
     }
 
     // A claim mod cancels the placement of TNT beside a redstone block. On plain NeoForge the cancelled TNT never

@@ -70,10 +70,10 @@ public abstract class ServerPlayerMixin_Tracker extends PlayerMixin_Tracker {
             return null;
         }
         if (((PlatformEntityBridge) this).bridge$isFakePlayer()) {
-            return super.shadow$drop(droppedItem, dropAround, traceItem);
+            return wrapped.call(instance, droppedItem, dropAround, traceItem);
         }
         if (((LevelBridge) this.shadow$level()).bridge$isFake()) {
-            return super.shadow$drop(droppedItem, dropAround, traceItem);
+            return wrapped.call(instance, droppedItem, dropAround, traceItem);
         }
 
         final double posX1 = this.shadow$getX();
