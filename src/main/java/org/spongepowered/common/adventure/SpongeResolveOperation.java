@@ -39,7 +39,6 @@ import org.spongepowered.api.adventure.ResolveOperation;
 import org.spongepowered.api.command.CommandCause;
 import org.spongepowered.api.entity.Entity;
 import org.spongepowered.api.entity.living.player.server.ServerPlayer;
-import org.spongepowered.common.bridge.adventure.ComponentBridge;
 
 import java.util.Locale;
 
@@ -83,7 +82,7 @@ public abstract class SpongeResolveOperation implements ResolveOperation {
                     // TODO: Have a pure-Adventure implementation of this
                     return SpongeAdventure.asAdventure(ComponentUtils.updateForEntity(
                         (CommandSourceStack) senderContext,
-                        ((ComponentBridge) input).bridge$asVanillaComponent(),
+                        SpongeAdventure.asVanilla(input),
                         (net.minecraft.world.entity.Entity) viewer,
                         /* depth = */ 0
                     ));
@@ -99,7 +98,7 @@ public abstract class SpongeResolveOperation implements ResolveOperation {
         return new SpongeResolveOperation() {
             @Override
             public Component resolve(final Component input, final CommandCause senderContext, final Audience viewer) {
-                return SpongeAdventure.SPONGE_VIRTUAL_COMPONENT_RENDERER.render(input, new SpongeRendererContext(null, viewer));
+                return SpongeAdventure.SPONGE_VIRTUAL_COMPONENT_RENDERER.render(input, new SpongeRendererContext(viewer));
             }
         };
     }

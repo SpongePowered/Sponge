@@ -25,35 +25,40 @@
 package org.spongepowered.common.adventure;
 
 import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.identity.Identity;
+import net.kyori.adventure.pointer.Pointered;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.spongepowered.api.util.locale.Locales;
 
 import java.util.Locale;
 
 public final class SpongeRendererContext {
+    private final Pointered pointered;
 
-    private final Locale locale;
-    private final @Nullable Audience audience;
+    private boolean localeUsed, audienceUsed;
 
-    private boolean containsVirtualComponents;
-
-    public SpongeRendererContext(final Locale locale, final @Nullable Audience audience) {
-        this.locale = locale;
-        this.audience = audience;
+    public SpongeRendererContext(final Pointered pointered) {
+        this.pointered = pointered;
     }
 
     public Locale locale() {
-        return this.locale;
+        this.localeUsed = true;
+        return this.pointered.getOrDefault(Identity.LOCALE, Locales.DEFAULT);
     }
 
     public @Nullable Audience audience() {
-        return this.audience;
+        if (this.pointered instanceof Audience audience) {
+            this.audienceUsed = true;
+            return audience;
+        }
+        return null;
     }
 
-    public boolean containsVirtualComponents() {
-        return this.containsVirtualComponents;
+    public boolean localeUsed() {
+        return this.localeUsed;
     }
 
-    public void markContainsVirtualComponents() {
-        this.containsVirtualComponents = true;
+    public boolean audienceUsed() {
+        return this.audienceUsed;
     }
 }

@@ -24,20 +24,16 @@
  */
 package org.spongepowered.vanilla.chat;
 
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.ComponentLike;
-import net.kyori.adventure.text.renderer.ComponentRenderer;
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import net.kyori.adventure.translation.GlobalTranslator;
-import net.minecraft.network.chat.Component;
+import net.kyori.adventure.text.serializer.ansi.ANSIComponentSerializer;
 import org.apache.logging.log4j.message.Message;
 import org.apache.logging.log4j.message.MessageFactory2;
 import org.apache.logging.log4j.message.ReusableMessageFactory;
 import org.apache.logging.log4j.message.ReusableObjectMessage;
 import org.checkerframework.checker.nullness.qual.Nullable;
-import org.spongepowered.api.adventure.SpongeComponents;
-import org.spongepowered.common.adventure.NativeComponentRenderer;
-
-import java.util.Locale;
+import org.spongepowered.api.adventure.Audiences;
+import org.spongepowered.common.adventure.SpongeAdventure;
 
 /**
  * Message factory for log4j that will process chat components.
@@ -134,35 +130,31 @@ public class ReusableComponentMessageFactory implements MessageFactory2 {
 
     static class ComponentMessage extends ReusableObjectMessage {
         private static final long serialVersionUID = -3477272587468239708L;
-        private static final ComponentRenderer<Locale> RENDERER = GlobalTranslator.renderer();
+
+        private Component renderParameter() {
+            final Object param = this.getParameter();
+            if (param instanceof ComponentLike componentLike) {
+                return SpongeAdventure.render(componentLike.asComponent(), Audiences.system());
+            }
+            if (param instanceof net.minecraft.network.chat.Component component) {
+                return SpongeAdventure.render(component, Audiences.system());
+            }
+            return null;
+        }
 
         @Override
         public String getFormattedMessage() {
-            final Object param = this.getParameter();
-            // TODO: ansi formatting
-            if (param instanceof ComponentLike) {
-                return PlainTextComponentSerializer.plainText().serialize(
-                    ComponentMessage.RENDERER.render(((ComponentLike) param).asComponent(), Locale.getDefault())
-                );
-            } else if (param instanceof net.minecraft.network.chat.Component) {
-                return NativeComponentRenderer.apply((Component) param, Locale.getDefault(), null).getString();
-            }
-            return super.getFormattedMessage();
+            final Component component = this.renderParameter();
+            return component == null ? super.getFormattedMessage() : ANSIComponentSerializer.ansi().serialize(component);
         }
 
         @Override
         public void formatTo(final StringBuilder buffer) {
-            final Object param = this.getParameter();
-            // TODO: ansi formatting
-            if (param instanceof ComponentLike) {
-                SpongeComponents.flattener().flatten(
-                    ComponentMessage.RENDERER.render(((ComponentLike) param).asComponent(), Locale.getDefault()),
-                    buffer::append
-                );
-            } else if (param instanceof net.minecraft.network.chat.Component) {
-                buffer.append(NativeComponentRenderer.apply((Component) param, Locale.getDefault(), null).getString());
-            } else {
+            final Component component = this.renderParameter();
+            if (component == null) {
                 super.formatTo(buffer);
+            } else {
+                buffer.append(ANSIComponentSerializer.ansi().serialize(component));
             }
         }
     }

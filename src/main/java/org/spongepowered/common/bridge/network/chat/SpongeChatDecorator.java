@@ -49,7 +49,7 @@ public class SpongeChatDecorator implements ChatDecorator {
             final var component = SpongeAdventure.asAdventure(message);
             final PlayerChatEvent.Decorate event = SpongeEventFactory.createPlayerChatEventDecorate(frame.currentCause(), component, component, Optional.ofNullable((org.spongepowered.api.entity.living.player.server.ServerPlayer) player));
             SpongeCommon.post(event);
-            return SpongeAdventure.asVanillaMutable(event.message());
+            return SpongeAdventure.asVanilla(event.message());
         }
     }
 }

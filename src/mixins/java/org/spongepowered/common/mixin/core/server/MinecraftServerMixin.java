@@ -30,6 +30,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.datafixers.DataFixer;
 import net.kyori.adventure.resource.ResourcePackRequest;
+import net.kyori.adventure.text.serializer.ansi.ANSIComponentSerializer;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
@@ -58,6 +59,7 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.slf4j.Logger;
 import org.spongepowered.api.Sponge;
+import org.spongepowered.api.adventure.Audiences;
 import org.spongepowered.api.event.Cause;
 import org.spongepowered.api.event.CauseStackManager;
 import org.spongepowered.api.event.EventContext;
@@ -85,7 +87,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.common.SpongeCommon;
 import org.spongepowered.common.SpongeServer;
-import org.spongepowered.common.adventure.NativeComponentRenderer;
+import org.spongepowered.common.adventure.SpongeAdventure;
 import org.spongepowered.common.bridge.commands.CommandSourceBridge;
 import org.spongepowered.common.bridge.commands.CommandSourceProviderBridge;
 import org.spongepowered.common.bridge.network.chat.SpongeChatDecorator;
@@ -116,7 +118,6 @@ import org.spongepowered.common.world.server.SpongeWorldManager;
 import java.io.IOException;
 import java.net.Proxy;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -316,7 +317,7 @@ public abstract class MinecraftServerMixin implements SpongeServer, MinecraftSer
      */
     @Inject(method = "sendSystemMessage", at = @At("HEAD"), cancellable = true)
     private void impl$useTranslatingLogger(final Component input, final CallbackInfo ci) {
-        MinecraftServerMixin.LOGGER.info(NativeComponentRenderer.apply(input, Locale.getDefault(), Sponge.game().systemSubject()).getString());
+        MinecraftServerMixin.LOGGER.info(ANSIComponentSerializer.ansi().serialize(SpongeAdventure.render(input, Audiences.system())));
         ci.cancel();
     }
 

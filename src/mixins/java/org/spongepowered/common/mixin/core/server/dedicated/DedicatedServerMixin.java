@@ -63,7 +63,7 @@ public abstract class DedicatedServerMixin extends MinecraftServerMixin {
                 this.impl$resourcePack = ResourcePackRequest.resourcePackRequest()
                     .packs(ResourcePackInfo.resourcePackInfo(packInfo.id(), new URI(packInfo.url()), packInfo.hash()))
                     .required(packInfo.isRequired())
-                    .prompt(SpongeAdventure.asAdventure(Optional.ofNullable(packInfo.prompt())))
+                    .prompt(Optional.ofNullable(packInfo.prompt()).map(SpongeAdventure::asAdventure).orElse(null))
                     .build();
             } catch (final URISyntaxException e) {
                 e.printStackTrace();
