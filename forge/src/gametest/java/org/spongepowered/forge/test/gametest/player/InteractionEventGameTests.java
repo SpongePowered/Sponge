@@ -31,6 +31,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CakeBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraftforge.common.MinecraftForge;
@@ -39,12 +40,15 @@ import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import org.spongepowered.api.Sponge;
 import org.spongepowered.api.event.EventListener;
+import org.spongepowered.api.event.block.ChangeBlockEvent;
 import org.spongepowered.api.event.block.InteractBlockEvent;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
 import org.spongepowered.common.test.gametest.SpongeGameTests;
 import org.spongepowered.common.test.gametest.player.Clicks;
 import org.spongepowered.common.test.gametest.player.InteractSecondaryGameTests;
+import org.spongepowered.common.util.VecHelper;
+import org.spongepowered.math.vector.Vector3i;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -67,6 +71,209 @@ public final class InteractionEventGameTests {
 
     private static final BlockPos FLOOR = new BlockPos(1, 0, 1);
     private static final BlockPos CENTER = InteractionEventGameTests.FLOOR.above();
+
+    // Plain Forge fires one BreakEvent, before the block is removed, and Sponge's plugins see one change
+    @GameTest
+    void breakingABlockFiresOneBreakEvent(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.DIRT);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.SHORT_GRASS);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        final Vector3i grass = VecHelper.toVector3i(center);
+        helper.runAfterDelay(1, () -> {
+            final List<Boolean> grassDuringBreakEvents = new ArrayList<>();
+            final Consumer<BlockEvent.BreakEvent> breaks = event -> {
+                if (event.getPos().equals(center)) {
+                    grassDuringBreakEvents.add(helper.getLevel().getBlockState(center).is(Blocks.SHORT_GRASS));
+                }
+            };
+            final AtomicInteger spongeChanges = new AtomicInteger();
+            final EventListener<ChangeBlockEvent.All> changes = event -> {
+                if (event.transactions().stream().anyMatch(change -> change.original().position().equals(grass))) {
+                    spongeChanges.incrementAndGet();
+                }
+            };
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.BreakEvent.class, breaks);
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, changes);
+            try {
+                // Grass breaks at once, so the left click that starts breaking it also breaks it
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(breaks);
+                Sponge.eventManager().unregisterListeners(changes);
+            }
+
+            helper.assertValueEqual(grassDuringBreakEvents, List.of(true), "grass present during each BreakEvent");
+            helper.assertValueEqual(spongeChanges.get(), 1, "number of Sponge change events for the grass");
+            helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the change of a break is too late to hide the break from mods. Forge has fired its
+    // BreakEvent by then, and only the pre event stops a break ahead of them.
+    @GameTest
+    void cancellingTheChangeOfABreakStillFiresTheBreakEvent(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.DIRT);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.SHORT_GRASS);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        final Vector3i grass = VecHelper.toVector3i(center);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger breakEvents = new AtomicInteger();
+            final Consumer<BlockEvent.BreakEvent> breaks = event -> {
+                if (event.getPos().equals(center)) {
+                    breakEvents.incrementAndGet();
+                }
+            };
+            final EventListener<ChangeBlockEvent.All> protection = event -> {
+                if (event.transactions().stream().anyMatch(change -> change.original().position().equals(grass))) {
+                    event.setCancelled(true);
+                }
+            };
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.BreakEvent.class, breaks);
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, protection);
+            try {
+                // Grass breaks at once, so the left click that starts breaking it also breaks it
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(breaks);
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(breakEvents.get(), 1, "number of BreakEvents");
+            helper.assertBlockPresent(Blocks.SHORT_GRASS, InteractionEventGameTests.CENTER);
+            helper.succeed();
+        });
+    }
+
+    // Sponge asks plugins about the break before Forge fires its BreakEvent, and tells them of the change after it
+    @GameTest
+    void breakEventFiresBetweenSpongesPreAndChange(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.DIRT);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.SHORT_GRASS);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        final Vector3i grass = VecHelper.toVector3i(center);
+        helper.runAfterDelay(1, () -> {
+            final List<String> order = new ArrayList<>();
+            final EventListener<InteractBlockEvent.Primary.Finish> finishes = event -> {
+                if (event.block().position().equals(grass)) {
+                    order.add("sponge finish");
+                }
+            };
+            final EventListener<ChangeBlockEvent.Pre> pres = event -> {
+                if (event.locations().stream().anyMatch(location -> location.blockPosition().equals(grass))) {
+                    order.add("sponge pre");
+                }
+            };
+            final Consumer<BlockEvent.BreakEvent> breaks = event -> {
+                if (event.getPos().equals(center)) {
+                    order.add("forge break");
+                }
+            };
+            final EventListener<ChangeBlockEvent.All> changes = event -> {
+                if (event.transactions().stream().anyMatch(change -> change.original().position().equals(grass))) {
+                    order.add("sponge change");
+                }
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Primary.Finish.class, finishes);
+            SpongeGameTests.listen(ChangeBlockEvent.Pre.class, pres);
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.BreakEvent.class, breaks);
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, changes);
+            try {
+                // Grass breaks at once, so the left click that starts breaking it also breaks it
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(finishes);
+                Sponge.eventManager().unregisterListeners(pres);
+                MinecraftForge.EVENT_BUS.unregister(breaks);
+                Sponge.eventManager().unregisterListeners(changes);
+            }
+
+            helper.assertValueEqual(
+                order,
+                List.of("sponge finish", "sponge pre", "forge break", "sponge change"),
+                "events in order"
+            );
+            helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
+            helper.succeed();
+        });
+    }
+
+    // A protection plugin cancels the pre event of the first break, so Forge fires no BreakEvent for that break and the
+    // grass stays. The second break is let through as the control, and Forge fires its one BreakEvent for it.
+    @GameTest
+    void cancellingThePreOfABreakHidesItFromMods(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.DIRT);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.SHORT_GRASS);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        final Vector3i grass = VecHelper.toVector3i(center);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger asked = new AtomicInteger();
+            // Cancels the first break of the grass and lets every later one through
+            final EventListener<ChangeBlockEvent.Pre> protection = event -> {
+                if (event.locations().stream().anyMatch(location -> location.blockPosition().equals(grass))) {
+                    if (asked.getAndIncrement() == 0) {
+                        event.setCancelled(true);
+                    }
+                }
+            };
+            final AtomicInteger breakEvents = new AtomicInteger();
+            final Consumer<BlockEvent.BreakEvent> breaks = event -> {
+                if (event.getPos().equals(center)) {
+                    breakEvents.incrementAndGet();
+                }
+            };
+            SpongeGameTests.listen(ChangeBlockEvent.Pre.class, protection);
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.BreakEvent.class, breaks);
+            try {
+                // Grass breaks at once, so the left click that starts breaking it also breaks it
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+                helper.assertValueEqual(breakEvents.get(), 0, "number of BreakEvents for the cancelled break");
+                helper.assertBlockPresent(Blocks.SHORT_GRASS, InteractionEventGameTests.CENTER);
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(protection);
+                MinecraftForge.EVENT_BUS.unregister(breaks);
+            }
+
+            helper.assertValueEqual(asked.get(), 2, "number of times the plugin was asked");
+            helper.assertValueEqual(breakEvents.get(), 1, "number of BreakEvents");
+            helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
+            helper.succeed();
+        });
+    }
+
+    // Eating the last slice removes the cake, and plain Forge fires no BreakEvent for it
+    @GameTest
+    void eatingTheLastCakeSliceFiresNoBreakEvent(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.STONE);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.CAKE.defaultBlockState().setValue(CakeBlock.BITES, 6));
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        player.getFoodData().setFoodLevel(10);
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger breakEvents = new AtomicInteger();
+            final Consumer<BlockEvent.BreakEvent> breaks = event -> {
+                if (event.getPos().equals(center)) {
+                    breakEvents.incrementAndGet();
+                }
+            };
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.BreakEvent.class, breaks);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(breaks);
+            }
+
+            helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
+            helper.assertValueEqual(player.getFoodData().getFoodLevel(), 12, "food level");
+            helper.assertValueEqual(breakEvents.get(), 0, "number of BreakEvents");
+            helper.succeed();
+        });
+    }
 
     // Sponge's event comes first and Forge's still fires once, so the lever is pulled once
     @GameTest

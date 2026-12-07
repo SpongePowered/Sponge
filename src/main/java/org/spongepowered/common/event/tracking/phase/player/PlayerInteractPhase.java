@@ -61,6 +61,12 @@ public final class PlayerInteractPhase extends PooledPhaseState<PlayerInteractCo
         TrackingUtil.processBlockCaptures(context);
     }
 
+    // A break posts its own pre event, so the spawn protection check posts none during a click
+    @Override
+    public boolean isInteraction() {
+        return true;
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     @Override
     public void postBlockTransactionApplication(

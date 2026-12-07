@@ -1,0 +1,339 @@
+/*
+ * This file is part of Sponge, licensed under the MIT License (MIT).
+ *
+ * Copyright (c) SpongePowered <https://www.spongepowered.org>
+ * Copyright (c) contributors
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
+package org.spongepowered.forge.test.gametest.player;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.entity.item.ItemTossEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.spongepowered.api.Sponge;
+import org.spongepowered.api.entity.Entity;
+import org.spongepowered.api.event.EventListener;
+import org.spongepowered.api.event.entity.SpawnEntityEvent;
+import org.spongepowered.api.event.item.inventory.DropItemEvent;
+import org.spongepowered.common.event.tracking.phase.packet.PacketPhaseUtil;
+import org.spongepowered.common.test.gametest.EventRecorder;
+import org.spongepowered.common.test.gametest.GameTest;
+import org.spongepowered.common.test.gametest.GameTestGroup;
+import org.spongepowered.common.test.gametest.SpongeGameTests;
+import org.spongepowered.common.test.gametest.player.Clicks;
+import org.spongepowered.common.test.gametest.player.InteractSecondaryGameTests;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+/**
+ * Tests for the drop of a player's item on Forge. Forge fires its toss event for the dropped item, after the pre event
+ * that Sponge posts ahead of the drop and before the event that Sponge posts for the dropped item. Mods hear the toss
+ * event once, and plugins hear each of Sponge's events once, as on SpongeVanilla. Sponge posts no event of its own for
+ * the toss event.
+ *
+ * <p>Every test uses the empty 3x3x3 structure, with the player of {@link Clicks} standing at its north edge. The
+ * player is given the items in the test's first tick and drops them in the next one, for the reason that
+ * {@link InteractSecondaryGameTests} gives. A test registers its listeners right before the drop and removes them right
+ * after it.</p>
+ */
+@GameTestGroup("toss_events")
+public final class TossEventGameTests {
+
+    private static final BlockPos NORTH_EDGE = new BlockPos(1, 1, 0);
+
+    // A player drops the held stack with the drop key. Forge fires one toss event. Sponge posts the pre event and then
+    // the drop as a ChangeInventoryEvent.Drop, which is the only DropItemEvent.Dispense of the drop, as on
+    // SpongeVanilla.
+    @GameTest
+    void droppingTheHeldStackPostsEachDropEventOnce(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger tosses = new AtomicInteger();
+            final Consumer<ItemTossEvent> toss = event -> {
+                if (event.getPlayer() == player) {
+                    tosses.incrementAndGet();
+                }
+            };
+            final List<String> events = new ArrayList<>();
+            final EventListener<DropItemEvent> drops = event -> events.add(EventRecorder.apiName(event));
+            final EventListener<SpawnEntityEvent> spawns = event -> {
+                if (!(event instanceof DropItemEvent)) {
+                    events.add(EventRecorder.apiName(event));
+                }
+            };
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, ItemTossEvent.class, toss);
+            SpongeGameTests.listen(DropItemEvent.class, drops);
+            SpongeGameTests.listen(SpawnEntityEvent.class, spawns);
+            try {
+                // The packet that a client sends for the key that drops the whole held stack
+                PacketPhaseUtil.onProcessPacket(
+                    new ServerboundPlayerActionPacket(
+                        ServerboundPlayerActionPacket.Action.DROP_ALL_ITEMS,
+                        BlockPos.ZERO,
+                        Direction.DOWN
+                    ),
+                    player.connection
+                );
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(toss);
+                Sponge.eventManager().unregisterListeners(drops);
+                Sponge.eventManager().unregisterListeners(spawns);
+            }
+
+            helper.assertValueEqual(tosses.get(), 1, "number of toss events");
+            helper.assertValueEqual(
+                events,
+                List.of("DropItemEvent.Pre", "ChangeInventoryEvent.Drop.Full"),
+                "Sponge's events of the drop in order"
+            );
+            helper.assertItemEntityCountIs(Items.STONE, TossEventGameTests.NORTH_EDGE, 2.0, 2);
+            helper.assertTrue(player.getMainHandItem().isEmpty(), "Expected the hand to be empty");
+            helper.succeed();
+        });
+    }
+
+    // A protection plugin cancels the pre event of the drop. Sponge posts it before the item entity is made, and Forge
+    // fires its toss event for that entity, so no mod hears of the drop and nothing is dropped. The stack has left the
+    // hand by then, and the drop that follows is posted with that slot change and no item, as on SpongeVanilla.
+    @GameTest
+    void cancellingTheDropPreInSpongeHidesTheDropFromMods(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger tosses = new AtomicInteger();
+            final Consumer<ItemTossEvent> toss = event -> {
+                if (event.getPlayer() == player) {
+                    tosses.incrementAndGet();
+                }
+            };
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<DropItemEvent.Pre> protection = event -> {
+                event.setCancelled(true);
+                cancelled.incrementAndGet();
+            };
+            final List<Integer> dropped = new ArrayList<>();
+            final EventListener<DropItemEvent.Dispense> drops = event -> dropped.add(event.entities().size());
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, ItemTossEvent.class, toss);
+            SpongeGameTests.listen(DropItemEvent.Pre.class, protection);
+            SpongeGameTests.listen(DropItemEvent.Dispense.class, drops);
+            try {
+                // The packet that a client sends for the key that drops the whole held stack
+                PacketPhaseUtil.onProcessPacket(
+                    new ServerboundPlayerActionPacket(
+                        ServerboundPlayerActionPacket.Action.DROP_ALL_ITEMS,
+                        BlockPos.ZERO,
+                        Direction.DOWN
+                    ),
+                    player.connection
+                );
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(toss);
+                Sponge.eventManager().unregisterListeners(protection);
+                Sponge.eventManager().unregisterListeners(drops);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled pre events");
+            helper.assertValueEqual(tosses.get(), 0, "number of toss events");
+            helper.assertValueEqual(dropped, List.of(0), "items of each drop event");
+            helper.assertItemEntityNotPresent(Items.STONE, TossEventGameTests.NORTH_EDGE, 2.0);
+            helper.assertTrue(player.getMainHandItem().isEmpty(), "Expected the hand to be empty");
+            helper.succeed();
+        });
+    }
+
+    // A protection plugin cancels the drop of the stack that a player drops with the drop key. Forge has fired its toss
+    // event by then and no mod cancelled it. The plugin is asked once. Nothing is dropped, and the player keeps the
+    // stack, as on SpongeVanilla.
+    @GameTest
+    void cancellingTheDropOfAPlayerInSpongeKeepsTheStack(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger tosses = new AtomicInteger();
+            final Consumer<ItemTossEvent> toss = event -> {
+                if (event.getPlayer() == player) {
+                    tosses.incrementAndGet();
+                }
+            };
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<DropItemEvent.Dispense> protection = event -> {
+                event.setCancelled(true);
+                cancelled.incrementAndGet();
+            };
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, ItemTossEvent.class, toss);
+            SpongeGameTests.listen(DropItemEvent.Dispense.class, protection);
+            try {
+                // The packet that a client sends for the key that drops the whole held stack
+                PacketPhaseUtil.onProcessPacket(
+                    new ServerboundPlayerActionPacket(
+                        ServerboundPlayerActionPacket.Action.DROP_ALL_ITEMS,
+                        BlockPos.ZERO,
+                        Direction.DOWN
+                    ),
+                    player.connection
+                );
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(toss);
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(tosses.get(), 1, "number of toss events");
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled drop events");
+            helper.assertItemEntityNotPresent(Items.STONE, TossEventGameTests.NORTH_EDGE, 2.0);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "stone left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A mod cancels Forge's toss event of the stack that a player drops with the drop key. Plain Forge has taken the
+    // stack from the hand by then and adds no item entity, so the stack is gone. Sponge leaves that as it is. It has
+    // posted the pre event, and it posts the drop with the slot change and no item.
+    @GameTest
+    void cancellingTheTossEventInAModLosesTheStack(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger tosses = new AtomicInteger();
+            final Consumer<ItemTossEvent> toss = event -> {
+                if (event.getPlayer() == player) {
+                    event.setCanceled(true);
+                    tosses.incrementAndGet();
+                }
+            };
+            final List<String> events = new ArrayList<>();
+            final EventListener<DropItemEvent> drops = event -> events.add(EventRecorder.apiName(event));
+            final List<Integer> dropped = new ArrayList<>();
+            final EventListener<SpawnEntityEvent> spawns = event -> dropped.add(event.entities().size());
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, ItemTossEvent.class, toss);
+            SpongeGameTests.listen(DropItemEvent.class, drops);
+            SpongeGameTests.listen(SpawnEntityEvent.class, spawns);
+            try {
+                // The packet that a client sends for the key that drops the whole held stack
+                PacketPhaseUtil.onProcessPacket(
+                    new ServerboundPlayerActionPacket(
+                        ServerboundPlayerActionPacket.Action.DROP_ALL_ITEMS,
+                        BlockPos.ZERO,
+                        Direction.DOWN
+                    ),
+                    player.connection
+                );
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(toss);
+                Sponge.eventManager().unregisterListeners(drops);
+                Sponge.eventManager().unregisterListeners(spawns);
+            }
+
+            helper.assertValueEqual(tosses.get(), 1, "number of cancelled toss events");
+            helper.assertValueEqual(
+                events,
+                List.of("DropItemEvent.Pre", "ChangeInventoryEvent.Drop.Full"),
+                "Sponge's events of the drop in order"
+            );
+            helper.assertValueEqual(dropped, List.of(0), "entities of each spawn event");
+            helper.assertItemEntityNotPresent(Items.STONE, TossEventGameTests.NORTH_EDGE, 2.0);
+            helper.assertTrue(player.getMainHandItem().isEmpty(), "Expected the hand to be empty");
+            helper.succeed();
+        });
+    }
+
+    // A mod drops what its fake player cannot hold by calling the drop directly. A protection plugin cancels the pre
+    // event of the drop, so the call returns no item entity, no mod hears of the drop and nothing is dropped.
+    @GameTest
+    void cancellingTheDropPreOfAFakePlayerInSpongeStopsIt(final GameTestHelper helper) {
+        final ServerPlayer fakePlayer = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger tosses = new AtomicInteger();
+            final Consumer<ItemTossEvent> toss = event -> {
+                if (event.getPlayer() == fakePlayer) {
+                    tosses.incrementAndGet();
+                }
+            };
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<DropItemEvent.Pre> protection = event -> {
+                event.setCancelled(true);
+                cancelled.incrementAndGet();
+            };
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, ItemTossEvent.class, toss);
+            SpongeGameTests.listen(DropItemEvent.Pre.class, protection);
+            final @Nullable ItemEntity dropped;
+            try {
+                dropped = fakePlayer.drop(new ItemStack(Items.STONE, 2), false);
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(toss);
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled pre events");
+            helper.assertValueEqual(tosses.get(), 0, "number of toss events");
+            helper.assertTrue(dropped == null, "Expected the cancelled drop to return no item entity");
+            helper.assertItemEntityNotPresent(Items.STONE, TossEventGameTests.NORTH_EDGE, 2.0);
+            helper.succeed();
+        });
+    }
+
+    // A mod drops what its fake player cannot hold by calling the drop directly. Forge fires one toss event, and Sponge
+    // posts the spawn of the item once. It posts the spawn when the phase that the drop was made in closes. That is the
+    // phase of the test's tick here, so the spawn is counted in a later tick.
+    @GameTest
+    void directDropOfAFakePlayerPostsItsSpawnOnce(final GameTestHelper helper) {
+        final ServerPlayer fakePlayer = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        final List<Entity> spawned = new ArrayList<>();
+        final EventListener<SpawnEntityEvent> spawns = event -> spawned.addAll(event.entities());
+        final AtomicReference<@Nullable ItemEntity> dropped = new AtomicReference<>();
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger tosses = new AtomicInteger();
+            final Consumer<ItemTossEvent> toss = event -> {
+                if (event.getPlayer() == fakePlayer) {
+                    tosses.incrementAndGet();
+                }
+            };
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, ItemTossEvent.class, toss);
+            SpongeGameTests.listen(SpawnEntityEvent.class, spawns);
+            try {
+                dropped.set(fakePlayer.drop(new ItemStack(Items.STONE, 2), false));
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(toss);
+            }
+
+            helper.assertValueEqual(tosses.get(), 1, "number of toss events");
+        });
+        helper.runAfterDelay(2, () -> {
+            Sponge.eventManager().unregisterListeners(spawns);
+            helper.assertValueEqual(
+                Collections.frequency(spawned, dropped.get()),
+                1,
+                "number of spawn events for the dropped item"
+            );
+            helper.assertItemEntityCountIs(Items.STONE, TossEventGameTests.NORTH_EDGE, 2.0, 2);
+            helper.succeed();
+        });
+    }
+}
