@@ -61,6 +61,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.common.accessor.server.level.ServerPlayerAccessor;
 import org.spongepowered.common.bridge.server.level.ServerPlayerGameModeBridge;
+import org.spongepowered.common.bridge.world.entity.PlatformEntityBridge;
 import org.spongepowered.common.bridge.world.level.LevelBridge;
 import org.spongepowered.common.event.SpongeCommonEventFactory;
 import org.spongepowered.common.event.tracking.PhaseContext;
@@ -74,6 +75,7 @@ import org.spongepowered.common.event.tracking.context.transaction.effect.Proces
 import org.spongepowered.common.event.tracking.context.transaction.inventory.InteractItemWithBlockTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.PlayerInventoryTransaction;
 import org.spongepowered.common.event.tracking.phase.packet.PacketContext;
+import org.spongepowered.common.event.tracking.phase.player.PlayerInteractContext;
 import org.spongepowered.common.event.tracking.phase.player.PlayerPhase;
 import org.spongepowered.common.registry.provider.DirectionFacingProvider;
 import org.spongepowered.common.util.VecHelper;
@@ -131,9 +133,15 @@ public abstract class ServerPlayerGameModeMixin_Tracker {
         if (enclosing instanceof PacketContext<?>) {
             return this.tracker$useHeldItem(enclosing.getTransactor(), player, level, stack, hand, original);
         }
-        try (final PhaseContext<?> context = PlayerPhase.State.PLAYER_INTERACT.createPhaseContext(tracker)
-                .creator(player.getUUID())
-                .notifier(player.getUUID())) {
+        try (final PlayerInteractContext context = PlayerPhase.State.PLAYER_INTERACT.createPhaseContext(tracker)) {
+            // A mod's fake player proxies the owner that the enclosing phase names
+            if (((PlatformEntityBridge) player).bridge$isFakePlayer()) {
+                context.parentContext(enclosing.getState(), enclosing);
+                enclosing.getCreator().ifPresent(context::creator);
+                enclosing.getNotifier().ifPresent(context::notifier);
+            } else {
+                context.creator(player.getUUID()).notifier(player.getUUID());
+            }
             context.buildAndSwitch();
             return this.tracker$useHeldItem(context.getTransactor(), player, level, stack, hand, original);
         }
@@ -221,10 +229,15 @@ public abstract class ServerPlayerGameModeMixin_Tracker {
         final float saturation = player.getFoodData().getSaturationLevel();
         blockUseRef.set(new ArrayList<>());
         try (final CauseStackManager.StackFrame frame = tracker.pushCauseFrame();
-             final PhaseContext<?> context = PlayerPhase.State.PLAYER_INTERACT.createPhaseContext(tracker)
-                 .creator(player.getUUID())
-                 .notifier(player.getUUID())
+             final PlayerInteractContext context = PlayerPhase.State.PLAYER_INTERACT.createPhaseContext(tracker)
                  .containerLocation(ServerLocation.of((ServerWorld) level, blockPos))) {
+            // A mod's fake player proxies the owner that the enclosing phase names
+            if (((PlatformEntityBridge) player).bridge$isFakePlayer()) {
+                final PhaseContext<?> enclosing = tracker.getPhaseContext();
+                context.parentContext(enclosing.getState(), enclosing);
+            } else {
+                context.creator(player.getUUID()).notifier(player.getUUID());
+            }
             context.buildAndSwitch();
             final TransactionalCaptureSupplier transactor = context.getTransactor();
             final InteractItemWithBlockTransaction interaction = transactor.logSecondaryInteractionTransaction(

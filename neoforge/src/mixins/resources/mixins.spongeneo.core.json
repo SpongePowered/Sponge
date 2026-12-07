@@ -9,6 +9,7 @@
     "api.event.entity.ChangeEventWorldEvent_PostMixin_Neo",
     "commands.CommandsMixin_Neo",
     "neoforge.NeoForgeMixin_Neo",
+    "neoforge.common.util.FakePlayerMixin_Neo",
     "neoforge.event.entity.EntityTravelToDimensionEventMixin_Neo",
     "neoforge.event.entity.player.PlayerEvent_PlayerChangedDimensionEventMixin_Neo",
     "neoforge.internal.BrandingControlMixin_Neo",
