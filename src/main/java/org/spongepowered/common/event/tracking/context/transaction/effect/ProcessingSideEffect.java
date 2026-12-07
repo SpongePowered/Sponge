@@ -60,11 +60,5 @@ public enum ProcessingSideEffect {
     // A player using an item on a block, as the item handles it
     USE_ITEM_AT,
     // Forge's and NeoForge's block state change hook, the last side effect of a block change
-    WORLD_BLOCK_CHANGE_COMPLETE;
-
-    /**
-     * The arguments of a player's interaction that an
-     * {@link org.spongepowered.common.event.tracking.context.transaction.pipeline.InteractionPipeline} runs.
-     */
-    public sealed interface Args permits InteractionAtArgs, UseItemArgs, UseItemAtArgs, UseItemOnArgs {}
+    WORLD_BLOCK_CHANGE_COMPLETE
 }

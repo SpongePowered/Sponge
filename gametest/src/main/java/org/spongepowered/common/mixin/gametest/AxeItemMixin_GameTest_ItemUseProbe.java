@@ -22,31 +22,30 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-package org.spongepowered.common.event.tracking.context.transaction.pipeline;
+package org.spongepowered.common.mixin.gametest;
 
 import net.minecraft.world.InteractionResult;
-import org.checkerframework.checker.nullness.qual.NonNull;
-import org.spongepowered.common.event.tracking.PhaseContext;
-import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
-import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
-import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
-import org.spongepowered.common.event.tracking.context.transaction.effect.InteractionEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
+import net.minecraft.world.item.AxeItem;
+import net.minecraft.world.item.context.UseOnContext;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.common.test.gametest.ItemUseProbe;
 
-import java.util.Objects;
+/**
+ * Runs the code of {@link ItemUseProbe} at the head of an axe's use on a block, once, on the server.
+ */
+@Mixin(AxeItem.class)
+public abstract class AxeItemMixin_GameTest_ItemUseProbe {
 
-public record InteractionPipeline<@NonNull A extends ProcessingSideEffect.Args>(
-    A args,
-    InteractionResult defaultResult,
-    InteractionEffect<A> effect,
-    TransactionalCaptureSupplier transactor
-) {
-
-    public InteractionResult processInteraction(final PhaseContext<?> context) {
-        try (final EffectTransactor ignored = context.getTransactor().pushEffect(
-            new ResultingTransactionBySideEffect(this.effect.label())
-        )) {
-            return Objects.requireNonNullElse(this.effect.processInteraction(this, this.args), this.defaultResult);
+    @Inject(method = "useOn", at = @At("HEAD"))
+    private void gameTest$runTestCode(final UseOnContext context, final CallbackInfoReturnable<InteractionResult> cir) {
+        final @Nullable Runnable code = ItemUseProbe.insideAxeUse;
+        if (code != null && !context.getLevel().isClientSide) {
+            ItemUseProbe.insideAxeUse = null;
+            code.run();
         }
     }
 }

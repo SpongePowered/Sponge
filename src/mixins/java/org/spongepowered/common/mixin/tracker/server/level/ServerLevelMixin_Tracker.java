@@ -34,15 +34,11 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundExplodePacket;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockEventData;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.ExplosionDamageCalculator;
@@ -53,7 +49,6 @@ import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FluidState;
-import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.spongepowered.api.Sponge;
@@ -90,14 +85,6 @@ import org.spongepowered.common.event.SpongeCommonEventFactory;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.TrackingUtil;
-import org.spongepowered.common.event.tracking.context.transaction.effect.InteractionAtArgs;
-import org.spongepowered.common.event.tracking.context.transaction.effect.InteractionItemEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.InteractionUseItemOnBlockEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UseItemArgs;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UseItemAtArgs;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UseItemAtEffect;
-import org.spongepowered.common.event.tracking.context.transaction.effect.UseItemEffect;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.InteractionPipeline;
 import org.spongepowered.common.event.tracking.phase.general.GeneralPhase;
 import org.spongepowered.common.event.tracking.phase.tick.TickPhase;
 import org.spongepowered.common.mixin.tracker.world.level.LevelMixin_Tracker;
@@ -463,86 +450,6 @@ public abstract class ServerLevelMixin_Tracker extends LevelMixin_Tracker implem
         }
         builder.flag(updateFlag);
         return builder.build();
-    }
-
-    @Override
-    public InteractionPipeline<@NonNull InteractionAtArgs> bridge$startInteractionUseOnChange(
-        net.minecraft.world.level.Level worldIn, ServerPlayer playerIn, InteractionHand handIn,
-        BlockHitResult blockRaytraceResultIn, BlockState blockstate, ItemStack copiedStack
-    ) {
-        final var instance = this.tracker$validateServerThread();
-        if (instance == null) {
-            return null;
-        }
-        final var args = new InteractionAtArgs(worldIn, playerIn, handIn, blockRaytraceResultIn, blockstate, copiedStack);
-        return new InteractionPipeline<>(
-            args,
-            InteractionResult.TRY_WITH_EMPTY_HAND,
-            InteractionUseItemOnBlockEffect.getInstance(),
-            instance.getPhaseContext().getTransactor()
-            );
-    }
-
-
-    @Override
-    public InteractionPipeline<@NonNull InteractionAtArgs> bridge$startInteractionChange(
-        net.minecraft.world.level.Level worldIn, ServerPlayer playerIn, InteractionHand handIn,
-        BlockHitResult blockRaytraceResultIn, BlockState blockstate, ItemStack copiedStack
-    ) {
-        final var instance = this.tracker$validateServerThread();
-        if (instance == null) {
-            return null;
-        }
-        final var args = new InteractionAtArgs(worldIn, playerIn, handIn, blockRaytraceResultIn, blockstate, copiedStack);
-        return new InteractionPipeline<>(
-            args,
-            InteractionResult.PASS,
-            InteractionItemEffect.getInstance(),
-            instance.getPhaseContext().getTransactor()
-        );
-    }
-
-    @Unique
-    private PhaseTracker tracker$validateServerThread() {
-        if (this.shadow$isDebug()) { // isClientSide is always false since this is WorldServer
-            return null;
-        }
-        if (this.bridge$isFake()) {
-            return null;
-        }
-        final var instance = PhaseTracker.getWorldInstance(this);
-        if (!instance.onSidedThread()) {
-            throw new UnsupportedOperationException("Cannot perform a tracked Block Change on a ServerWorld while not on the main thread!");
-        }
-        return instance;
-    }
-
-    @Override
-    public InteractionPipeline<@NonNull UseItemAtArgs> bridge$startItemInteractionChange(
-        net.minecraft.world.level.Level worldIn, ServerPlayer playerIn, InteractionHand handIn,
-        ItemStack copiedStack, BlockHitResult blockRaytraceResult, boolean creative
-    ) {
-        final var instance = this.tracker$validateServerThread();
-        if (instance == null) {
-            return null;
-        }
-        final var args = new UseItemAtArgs(worldIn, playerIn,handIn, blockRaytraceResult, copiedStack, creative);
-        return new InteractionPipeline<>(
-            args,
-            InteractionResult.PASS,
-            UseItemAtEffect.getInstance(),
-            instance.getPhaseContext().getTransactor()
-        );
-    }
-
-    @Override
-    public InteractionPipeline<UseItemArgs> bridge$startItemInteractionUseChange(net.minecraft.world.level.Level worldIn, ServerPlayer playerIn, InteractionHand handIn, ItemStack copiedStack) {
-        final var instance = this.tracker$validateServerThread();
-        if (instance == null) {
-            return null;
-        }
-        final var args = new UseItemArgs(worldIn, playerIn, handIn, copiedStack, playerIn.gameMode);
-        return new InteractionPipeline<>(args, InteractionResult.PASS, UseItemEffect.getInstance(), instance.getPhaseContext().getTransactor());
     }
 
     @Inject(

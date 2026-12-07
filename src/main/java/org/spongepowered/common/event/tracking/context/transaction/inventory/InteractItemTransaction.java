@@ -50,12 +50,14 @@ public class InteractItemTransaction extends CompositeTransaction<InteractItemEv
 
     private final ServerPlayer player;
     private final ItemStackSnapshot stack;
+    private final boolean wasUsingItem;
 
     public InteractItemTransaction(
         final ServerPlayer playerIn, final ItemStack stackIn) {
         super(TransactionTypes.INTERACT_ITEM_SECONDARY.get());
         this.player = playerIn;
         this.stack = ItemStackUtil.snapshotOf(stackIn);
+        this.wasUsingItem = playerIn.isUsingItem();
 
     }
 
@@ -88,9 +90,13 @@ public class InteractItemTransaction extends CompositeTransaction<InteractItemEv
 
 
 
+    // An item that takes time to use, such as food, has only started its use when the composite event is thrown. A
+    // plugin that cancels the event has that use stopped here, or the item would be used up in a later tick after all.
     @Override
     public void restore(PhaseContext<@NonNull ?> context, InteractItemEvent.Secondary.Post event) {
-
+        if (!this.wasUsingItem && this.player.isUsingItem()) {
+            this.player.stopUsingItem();
+        }
     }
 
 }

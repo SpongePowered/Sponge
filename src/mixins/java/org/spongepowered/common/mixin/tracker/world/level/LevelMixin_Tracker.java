@@ -74,7 +74,6 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
     @Shadow public abstract LevelChunk shadow$getChunkAt(BlockPos pos);
     @Shadow @Nullable public abstract BlockEntity shadow$getBlockEntity(BlockPos pos);
     @Shadow public abstract BlockState shadow$getBlockState(BlockPos pos);
-    @Shadow public abstract boolean shadow$isDebug();
     @Shadow public abstract FluidState shadow$getFluidState(BlockPos p_204610_1_);
     // @formatter:on
 
