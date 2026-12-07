@@ -36,6 +36,7 @@ import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.entity.player.UseItemOnBlockEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -43,6 +44,7 @@ import org.spongepowered.api.Sponge;
 import org.spongepowered.api.event.EventListener;
 import org.spongepowered.api.event.block.ChangeBlockEvent;
 import org.spongepowered.api.event.block.InteractBlockEvent;
+import org.spongepowered.api.event.item.inventory.UseItemStackEvent;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestAssertions;
 import org.spongepowered.common.test.gametest.GameTestGroup;
@@ -291,6 +293,120 @@ public final class InteractionEventGameTests {
             helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
             GameTestAssertions.assertValueEqual(helper, player.getFoodData().getFoodLevel(), 12, "food level");
             GameTestAssertions.assertValueEqual(helper, breakEvents.get(), 0, "number of BreakEvents");
+            helper.succeed();
+        });
+    }
+
+    // A mod that shortens eating sets the duration in the start event, and plain NeoForge uses it
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void useStartDurationIsKept(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.APPLE, 2));
+        player.getFoodData().setFoodLevel(10);
+        helper.runAfterDelay(1, () -> {
+            final Consumer<LivingEntityUseItemEvent.Start> shorten = event -> {
+                if (event.getEntity() == player) {
+                    event.setDuration(5);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, LivingEntityUseItemEvent.Start.class, shorten);
+            try {
+                // The player starts eating while looking straight ahead, to the south
+                Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            } finally {
+                NeoForge.EVENT_BUS.unregister(shorten);
+            }
+
+            GameTestAssertions.assertTrue(helper, player.isUsingItem(), "Expected the player to be eating");
+            GameTestAssertions.assertValueEqual(helper, player.getUseItemRemainingTicks(), 5, "ticks left to eat");
+            helper.succeed();
+        });
+    }
+
+    // Plain NeoForge finishes the use on the tick whose event is cancelled. It stores -1 as the time left, which counts
+    // as used up, so the apple is eaten on that tick.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void cancellingTheUseTickFinishesTheUse(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.APPLE, 2));
+        player.getFoodData().setFoodLevel(10);
+        helper.runAfterDelay(1, () -> {
+            // The player starts eating while looking straight ahead, to the south
+            Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            GameTestAssertions.assertTrue(helper, player.isUsingItem(), "Expected the player to start eating");
+            final Consumer<LivingEntityUseItemEvent.Tick> stop = event -> {
+                if (event.getEntity() == player) {
+                    event.setCanceled(true);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, LivingEntityUseItemEvent.Tick.class, stop);
+            try {
+                // The server ticks a player through its connection, and nothing ticks the connection of a mock player
+                player.doTick();
+            } finally {
+                NeoForge.EVENT_BUS.unregister(stop);
+            }
+
+            GameTestAssertions.assertFalse(
+                helper,
+                player.isUsingItem(),
+                "Expected the use to end with the cancelled tick"
+            );
+            GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getCount(), 1, "apples left in hand");
+            GameTestAssertions.assertValueEqual(helper, player.getFoodData().getFoodLevel(), 14, "food level");
+            helper.succeed();
+        });
+    }
+
+    // A tick that a plugin cancels does not stop the use, as on SpongeVanilla. NeoForge's event still sees the real
+    // duration, and the use counts that tick down. An uncancelled tick does the same, so the test also counts the ticks
+    // that the plugin cancelled.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void cancellingTheUseTickInSpongeKeepsTheCountdown(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.APPLE, 2));
+        player.getFoodData().setFoodLevel(10);
+        helper.runAfterDelay(1, () -> {
+            // The player starts eating while looking straight ahead, to the south
+            Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            GameTestAssertions.assertValueEqual(
+                helper,
+                player.getUseItemRemainingTicks(),
+                32,
+                "ticks left to eat after the click"
+            );
+            final AtomicInteger quieted = new AtomicInteger();
+            final EventListener<UseItemStackEvent.Tick> quiet = event -> {
+                event.setCancelled(true);
+                quieted.incrementAndGet();
+            };
+            final List<Integer> neoDurations = new ArrayList<>();
+            final Consumer<LivingEntityUseItemEvent.Tick> ticks = event -> {
+                if (event.getEntity() == player) {
+                    neoDurations.add(event.getDuration());
+                }
+            };
+            SpongeGameTests.listen(UseItemStackEvent.Tick.class, quiet);
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, LivingEntityUseItemEvent.Tick.class, ticks);
+            try {
+                // The server ticks a player through its connection, and nothing ticks the connection of a mock player
+                player.doTick();
+            } finally {
+                Sponge.eventManager().unregisterListeners(quiet);
+                NeoForge.EVENT_BUS.unregister(ticks);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, quieted.get(), 1, "number of use ticks the plugin cancelled");
+            GameTestAssertions.assertValueEqual(
+                helper,
+                neoDurations,
+                List.of(32),
+                "durations of NeoForge's tick events"
+            );
+            GameTestAssertions.assertTrue(helper, player.isUsingItem(), "Expected the player to still be eating");
+            GameTestAssertions.assertValueEqual(
+                helper,
+                player.getUseItemRemainingTicks(),
+                31,
+                "ticks left to eat after the tick"
+            );
             helper.succeed();
         });
     }
