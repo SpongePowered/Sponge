@@ -32,11 +32,13 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CakeBlock;
+import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
+import net.neoforged.neoforge.event.entity.player.BonemealEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.entity.player.UseItemOnBlockEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -463,6 +465,91 @@ public final class InteractionEventGameTests {
             }
 
             helper.assertBlockProperty(InteractionEventGameTests.CENTER, LeverBlock.POWERED, false);
+            helper.succeed();
+        });
+    }
+
+    // Plain NeoForge captures bone meal growth like any item use and fires a place event for the grown crop. A Sponge
+    // listener for block changes is registered, as on any real server, since Sponge only tracks growth on its own then.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void bonemealGrowthFiresAPlaceEvent(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.FARMLAND);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.WHEAT);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.BONE_MEAL, 2));
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger bonemealEvents = new AtomicInteger();
+            final List<Integer> placedAges = new ArrayList<>();
+            final Consumer<BonemealEvent> bonemeal = event -> {
+                if (event.getPos().equals(center)) {
+                    bonemealEvents.incrementAndGet();
+                }
+            };
+            final Consumer<BlockEvent.EntityPlaceEvent> places = event -> {
+                if (event.getPos().equals(center)) {
+                    placedAges.add(event.getPlacedBlock().getValue(CropBlock.AGE));
+                }
+            };
+            final EventListener<ChangeBlockEvent.All> anyPlugin = event -> { };
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BonemealEvent.class, bonemeal);
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.EntityPlaceEvent.class, places);
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, anyPlugin);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                NeoForge.EVENT_BUS.unregister(bonemeal);
+                NeoForge.EVENT_BUS.unregister(places);
+                Sponge.eventManager().unregisterListeners(anyPlugin);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, bonemealEvents.get(), 1, "number of BonemealEvents");
+            GameTestAssertions.assertValueEqual(helper, placedAges.size(), 1, "number of place events for the crop");
+            GameTestAssertions.assertTrue(
+                helper,
+                placedAges.get(0) > 0,
+                "Expected the place event to hold the grown crop, was age " + placedAges.get(0)
+            );
+            GameTestAssertions.assertValueEqual(
+                helper,
+                player.getMainHandItem().getCount(),
+                1,
+                "bone meal left in hand"
+            );
+            helper.succeed();
+        });
+    }
+
+    // A claim mod cancels the place event of the growth. Plain NeoForge then puts the crop back as it was and gives the
+    // bone meal back.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void cancellingThePlaceEventOfBonemealGrowthUndoesIt(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.FARMLAND);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.WHEAT);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.BONE_MEAL, 2));
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final Consumer<BlockEvent.EntityPlaceEvent> claim = event -> {
+                if (event.getPos().equals(center)) {
+                    event.setCanceled(true);
+                }
+            };
+            final EventListener<ChangeBlockEvent.All> anyPlugin = event -> { };
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.EntityPlaceEvent.class, claim);
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, anyPlugin);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                NeoForge.EVENT_BUS.unregister(claim);
+                Sponge.eventManager().unregisterListeners(anyPlugin);
+            }
+
+            helper.assertBlockProperty(InteractionEventGameTests.CENTER, CropBlock.AGE, 0);
+            GameTestAssertions.assertValueEqual(
+                helper,
+                player.getMainHandItem().getCount(),
+                2,
+                "bone meal left in hand"
+            );
             helper.succeed();
         });
     }

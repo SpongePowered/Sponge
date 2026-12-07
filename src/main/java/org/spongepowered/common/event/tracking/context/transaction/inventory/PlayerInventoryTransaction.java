@@ -116,15 +116,13 @@ public class PlayerInventoryTransaction extends InventoryBasedTransaction {
 
     // Once a plugin has rolled back every block change and every entity spawn that the item's use made, and all that
     // the item grew, the item was never used, so the player gets it back. While one of them stays, the item stays used.
-    // A block change that a platform event vetoed is left alone, because the platform gave the item back when its event
-    // was cancelled.
     @Override
     protected boolean cancelIfCauseCancelled() {
         if (this.cancelled || (this.resulting.isEmpty() && this.grown.isEmpty())) {
             return false;
         }
         for (final GameTransaction<@NonNull ?> made : this.resulting) {
-            if (!made.isCancelled() || made instanceof final ChangeBlock change && change.isVetoed()) {
+            if (!made.isCancelled()) {
                 return false;
             }
         }

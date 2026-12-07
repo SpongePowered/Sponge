@@ -32,9 +32,11 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CakeBlock;
+import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraftforge.event.entity.living.LivingEntityUseItemEvent;
+import net.minecraftforge.event.entity.player.BonemealEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.BlockEvent;
 import org.spongepowered.api.Sponge;
@@ -455,6 +457,93 @@ public final class InteractionEventGameTests {
             }
 
             helper.assertBlockProperty(InteractionEventGameTests.CENTER, LeverBlock.POWERED, false);
+            helper.succeed();
+        });
+    }
+
+    // Plain Forge captures bone meal growth like any item use and fires a place event for the grown crop. A Sponge
+    // listener for block changes is registered, as on any real server, since Sponge only tracks growth on its own then.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void bonemealGrowthFiresAPlaceEvent(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.FARMLAND);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.WHEAT);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.BONE_MEAL, 2));
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger bonemealEvents = new AtomicInteger();
+            final List<Integer> placedAges = new ArrayList<>();
+            final Consumer<BonemealEvent> bonemeal = event -> {
+                if (event.getPos().equals(center)) {
+                    bonemealEvents.incrementAndGet();
+                }
+            };
+            final Consumer<BlockEvent.EntityPlaceEvent> places = event -> {
+                if (event.getPos().equals(center)) {
+                    placedAges.add(event.getPlacedBlock().getValue(CropBlock.AGE));
+                }
+            };
+            final EventListener<ChangeBlockEvent.All> anyPlugin = event -> { };
+            final var bonemealRegistration = BonemealEvent.BUS.addListener(bonemeal);
+            final var placesRegistration = BlockEvent.EntityPlaceEvent.BUS.addListener(places);
+            final Consumer<BlockEvent.EntityMultiPlaceEvent> multiPlaces = places::accept;
+            final var multiPlacesRegistration = BlockEvent.EntityMultiPlaceEvent.BUS.addListener(multiPlaces);
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, anyPlugin);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                BonemealEvent.BUS.removeListener(bonemealRegistration);
+                BlockEvent.EntityPlaceEvent.BUS.removeListener(placesRegistration);
+                BlockEvent.EntityMultiPlaceEvent.BUS.removeListener(multiPlacesRegistration);
+                Sponge.eventManager().unregisterListeners(anyPlugin);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, bonemealEvents.get(), 1, "number of BonemealEvents");
+            GameTestAssertions.assertValueEqual(helper, placedAges.size(), 1, "number of place events for the crop");
+            GameTestAssertions.assertTrue(
+                helper,
+                placedAges.get(0) > 0,
+                "Expected the place event to hold the grown crop, was age " + placedAges.get(0)
+            );
+            GameTestAssertions.assertValueEqual(
+                helper,
+                player.getMainHandItem().getCount(),
+                1,
+                "bone meal left in hand"
+            );
+            helper.succeed();
+        });
+    }
+
+    // A claim mod cancels the place event of the growth. Plain Forge then puts the crop back as it was and gives the
+    // bone meal back.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void cancellingThePlaceEventOfBonemealGrowthUndoesIt(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.FARMLAND);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.WHEAT);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.BONE_MEAL, 2));
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final Predicate<BlockEvent.EntityPlaceEvent> claim = event -> event.getPos().equals(center);
+            final EventListener<ChangeBlockEvent.All> anyPlugin = event -> { };
+            final var claimRegistration = BlockEvent.EntityPlaceEvent.BUS.addListener(claim);
+            final Predicate<BlockEvent.EntityMultiPlaceEvent> multiClaim = claim::test;
+            final var multiClaimRegistration = BlockEvent.EntityMultiPlaceEvent.BUS.addListener(multiClaim);
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, anyPlugin);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                BlockEvent.EntityPlaceEvent.BUS.removeListener(claimRegistration);
+                BlockEvent.EntityMultiPlaceEvent.BUS.removeListener(multiClaimRegistration);
+                Sponge.eventManager().unregisterListeners(anyPlugin);
+            }
+
+            helper.assertBlockProperty(InteractionEventGameTests.CENTER, CropBlock.AGE, 0);
+            GameTestAssertions.assertValueEqual(
+                helper,
+                player.getMainHandItem().getCount(),
+                2,
+                "bone meal left in hand"
+            );
             helper.succeed();
         });
     }
