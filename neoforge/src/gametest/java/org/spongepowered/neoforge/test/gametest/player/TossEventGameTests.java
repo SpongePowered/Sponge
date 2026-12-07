@@ -125,10 +125,11 @@ public final class TossEventGameTests {
         });
     }
 
-    // A protection plugin cancels the pre event of the drop. Sponge posts it before the item entity is made, and
-    // NeoForge fires its toss event for that entity, so no mod hears of the drop and nothing is dropped. The stack has
-    // left the hand by then, and the drop that follows is posted with that slot change and no item, as on
-    // SpongeVanilla.
+    // The API says of the pre event that cancelling it "only prevents the items from being dropped" and that
+    // "Inventories or blocks affected are not rolled back". A protection plugin cancels the pre event of the drop of
+    // the held stack. Sponge posts it before the item entity is made, and NeoForge fires its toss event for that
+    // entity, so no mod hears of the drop and nothing is dropped. The stack has left the hand by then and is gone, and
+    // the drop that follows is posted with that slot change and no item, as on SpongeVanilla.
     @GameTest(structure = TossEventGameTests.EMPTY)
     void cancellingTheDropPreInSpongeHidesTheDropFromMods(final GameTestHelper helper) {
         final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
@@ -168,6 +169,53 @@ public final class TossEventGameTests {
             GameTestAssertions.assertValueEqual(helper, dropped, List.of(0), "items of each drop event");
             helper.assertItemEntityNotPresent(Items.STONE, TossEventGameTests.NORTH_EDGE, 2.0);
             GameTestAssertions.assertTrue(helper, player.getMainHandItem().isEmpty(), "Expected the hand to be empty");
+            helper.succeed();
+        });
+    }
+
+    // The API says of the pre event that cancelling it "only prevents the items from being dropped" and that
+    // "Inventories or blocks affected are not rolled back". A protection plugin cancels the pre event of the drop of
+    // one item of the held stack. No mod hears of the drop, nothing is dropped and the one stone that left the stack is
+    // gone, as on SpongeVanilla.
+    @GameTest(structure = TossEventGameTests.EMPTY)
+    void cancellingTheSingleDropPreInSpongeHidesTheDropFromMods(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger tosses = new AtomicInteger();
+            final Consumer<ItemTossEvent> toss = event -> {
+                if (event.getPlayer() == player) {
+                    tosses.incrementAndGet();
+                }
+            };
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<DropItemEvent.Pre> protection = event -> {
+                event.setCancelled(true);
+                cancelled.incrementAndGet();
+            };
+            final List<Integer> dropped = new ArrayList<>();
+            final EventListener<DropItemEvent.Dispense> drops = event -> dropped.add(event.entities().size());
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, ItemTossEvent.class, toss);
+            SpongeGameTests.listen(DropItemEvent.Pre.class, protection);
+            SpongeGameTests.listen(DropItemEvent.Dispense.class, drops);
+            try {
+                // The packet that a client sends for the key that drops one item of the held stack
+                final ServerboundPlayerActionPacket packet = new ServerboundPlayerActionPacket(
+                    ServerboundPlayerActionPacket.Action.DROP_ITEM,
+                    BlockPos.ZERO,
+                    Direction.DOWN
+                );
+                PacketPhaseUtil.onProcessPacket(packet, player.connection, () -> packet.handle(player.connection));
+            } finally {
+                NeoForge.EVENT_BUS.unregister(toss);
+                Sponge.eventManager().unregisterListeners(protection);
+                Sponge.eventManager().unregisterListeners(drops);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, cancelled.get(), 1, "number of cancelled pre events");
+            GameTestAssertions.assertValueEqual(helper, tosses.get(), 0, "number of toss events");
+            GameTestAssertions.assertValueEqual(helper, dropped, List.of(0), "items of each drop event");
+            helper.assertItemEntityNotPresent(Items.STONE, TossEventGameTests.NORTH_EDGE, 2.0);
+            GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getCount(), 1, "stone left in hand");
             helper.succeed();
         });
     }
@@ -262,11 +310,13 @@ public final class TossEventGameTests {
         });
     }
 
-    // A mod drops what its fake player cannot hold by calling the drop directly. A protection plugin cancels the pre
-    // event of the drop, so the call returns no item entity, no mod hears of the drop and nothing is dropped.
+    // The API says of the pre event that cancelling it "only prevents the items from being dropped" and that
+    // "Inventories or blocks affected are not rolled back". A mod takes the stack out of its fake player's hand and
+    // drops it by calling the drop directly, and a protection plugin cancels the pre event of the drop. The call
+    // returns no item entity, no mod hears of the drop, nothing is dropped and the stack is gone, as on SpongeVanilla.
     @GameTest(structure = TossEventGameTests.EMPTY)
     void cancellingTheDropPreOfAFakePlayerInSpongeStopsIt(final GameTestHelper helper) {
-        final ServerPlayer fakePlayer = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        final ServerPlayer fakePlayer = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
         helper.runAfterDelay(1, () -> {
             final AtomicInteger tosses = new AtomicInteger();
             final Consumer<ItemTossEvent> toss = event -> {
@@ -283,7 +333,7 @@ public final class TossEventGameTests {
             SpongeGameTests.listen(DropItemEvent.Pre.class, protection);
             final @Nullable ItemEntity dropped;
             try {
-                dropped = fakePlayer.drop(new ItemStack(Items.STONE, 2), false);
+                dropped = fakePlayer.drop(fakePlayer.getInventory().removeFromSelected(true), false);
             } finally {
                 NeoForge.EVENT_BUS.unregister(toss);
                 Sponge.eventManager().unregisterListeners(protection);
@@ -297,6 +347,11 @@ public final class TossEventGameTests {
                 "Expected the cancelled drop to return no item entity"
             );
             helper.assertItemEntityNotPresent(Items.STONE, TossEventGameTests.NORTH_EDGE, 2.0);
+            GameTestAssertions.assertTrue(
+                helper,
+                fakePlayer.getInventory().isEmpty(),
+                "Expected the stone to have left the inventory"
+            );
             helper.succeed();
         });
     }
