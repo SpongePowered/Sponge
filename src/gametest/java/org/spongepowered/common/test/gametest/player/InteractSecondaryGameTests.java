@@ -54,8 +54,10 @@ import org.spongepowered.api.event.block.InteractBlockEvent;
 import org.spongepowered.api.event.entity.SpawnEntityEvent;
 import org.spongepowered.api.event.item.inventory.ChangeInventoryEvent;
 import org.spongepowered.api.event.item.inventory.InteractItemEvent;
+import org.spongepowered.api.event.item.inventory.UseItemStackEvent;
 import org.spongepowered.api.item.inventory.transaction.SlotTransaction;
 import org.spongepowered.api.registry.RegistryTypes;
+import org.spongepowered.api.util.Ticks;
 import org.spongepowered.api.util.Tristate;
 import org.spongepowered.common.bridge.server.level.ServerPlayerGameModeBridge;
 import org.spongepowered.common.test.gametest.EventRecorder;
@@ -605,6 +607,79 @@ public final class InteractSecondaryGameTests {
             helper.assertValueEqual(posts.get(), 1, "number of post events");
             helper.assertEntityPresent(EntityType.SNOWBALL);
             helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "snowballs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the start of the use the click asks for leaves the player with nothing in use
+    @GameTest
+    void cancellingTheUseStartStartsNoUse(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.APPLE, 2));
+        player.getFoodData().setFoodLevel(10);
+        helper.runAfterDelay(1, () -> {
+            final EventListener<UseItemStackEvent.Start> denial = event -> event.setCancelled(true);
+            SpongeGameTests.listen(UseItemStackEvent.Start.class, denial);
+            try {
+                // The player tries to eat while looking straight ahead, to the south
+                Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(denial);
+            }
+
+            helper.assertFalse(player.isUsingItem(), "Expected the player not to be eating");
+            helper.assertTrue(player.getUseItem().isEmpty(), "Expected no item in use");
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "apples left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin can set how long the use the click starts takes
+    @GameTest
+    void useStartDurationCanBeSet(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.APPLE, 2));
+        player.getFoodData().setFoodLevel(10);
+        helper.runAfterDelay(1, () -> {
+            final EventListener<UseItemStackEvent.Start> shorten = event -> event.setRemainingDuration(Ticks.of(10));
+            SpongeGameTests.listen(UseItemStackEvent.Start.class, shorten);
+            try {
+                // The player starts eating while looking straight ahead, to the south
+                Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(shorten);
+            }
+
+            helper.assertTrue(player.isUsingItem(), "Expected the player to be eating");
+            helper.assertValueEqual(player.getUseItemRemainingTicks(), 10, "ticks left to eat");
+            helper.succeed();
+        });
+    }
+
+    // A tick that a plugin cancels does not stop the use. The player keeps eating and the tick still counts down. An
+    // uncancelled tick does the same, so the test also counts the ticks that the plugin cancelled.
+    @GameTest
+    void cancellingAUseTickKeepsTheCountdown(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.APPLE, 2));
+        player.getFoodData().setFoodLevel(10);
+        helper.runAfterDelay(1, () -> {
+            // The player starts eating while looking straight ahead, to the south
+            Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            helper.assertValueEqual(player.getUseItemRemainingTicks(), 32, "ticks left to eat after the click");
+            final AtomicInteger quieted = new AtomicInteger();
+            final EventListener<UseItemStackEvent.Tick> quiet = event -> {
+                event.setCancelled(true);
+                quieted.incrementAndGet();
+            };
+            SpongeGameTests.listen(UseItemStackEvent.Tick.class, quiet);
+            try {
+                // The server ticks a player through its connection, and nothing ticks the connection of a mock player
+                player.doTick();
+            } finally {
+                Sponge.eventManager().unregisterListeners(quiet);
+            }
+
+            helper.assertValueEqual(quieted.get(), 1, "number of use ticks the plugin cancelled");
+            helper.assertTrue(player.isUsingItem(), "Expected the player to still be eating");
+            helper.assertValueEqual(player.getUseItemRemainingTicks(), 31, "ticks left to eat after the tick");
             helper.succeed();
         });
     }

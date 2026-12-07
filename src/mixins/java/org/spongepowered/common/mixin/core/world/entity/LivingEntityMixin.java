@@ -26,6 +26,10 @@ package org.spongepowered.common.mixin.core.world.entity;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Cancellable;
+import com.llamalad7.mixinextras.sugar.Local;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ParticleOptions;
@@ -42,6 +46,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeMap;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.api.Sponge;
@@ -68,7 +73,6 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import org.spongepowered.asm.mixin.injection.callback.LocalCapture;
 import org.spongepowered.common.SpongeCommon;
 import org.spongepowered.common.bridge.data.VanishableBridge;
 import org.spongepowered.common.bridge.world.entity.LivingEntityBridge;
@@ -271,41 +275,45 @@ public abstract class LivingEntityMixin extends EntityMixin implements LivingEnt
 
     // Start implementation of UseItemstackEvent
 
-    @Inject(method = "startUsingItem",
-        cancellable = true,
-        locals = LocalCapture.CAPTURE_FAILHARD,
-        at = @At(value = "FIELD",
-            target = "Lnet/minecraft/world/entity/LivingEntity;useItem:Lnet/minecraft/world/item/ItemStack;"))
-    private void impl$onSetActiveItemStack(final InteractionHand hand, final CallbackInfo ci, final ItemStack stack) {
+    @WrapOperation(
+        method = "startUsingItem",
+        at = @At(
+            value = "FIELD",
+            target = "Lnet/minecraft/world/entity/LivingEntity;useItemRemaining:I",
+            opcode = Opcodes.PUTFIELD
+        )
+    )
+    private void impl$throwUseItemStart(
+        final LivingEntity self,
+        final int duration,
+        final Operation<Void> original,
+        @Local(argsOnly = true) final InteractionHand hand,
+        @Cancellable final CallbackInfo ci
+    ) {
         if (this.shadow$level().isClientSide) {
+            original.call(self, duration);
             return;
         }
 
+        // We start from the duration about to be stored and not from the stack's own, because a mod platform fires its
+        // start event before this and a mod may have changed the duration there.
         final UseItemStackEvent.Start event;
         try (final CauseStackManager.StackFrame frame = PhaseTracker.getInstance().pushCauseFrame()) {
-            final ItemStackSnapshot snapshot = ItemStackUtil.snapshotOf(stack);
+            final ItemStackSnapshot snapshot = ItemStackUtil.snapshotOf(this.useItem);
             final HandType handType = (HandType) (Object) hand;
             this.impl$addSelfToFrame(frame, snapshot, handType);
-            final Ticks useDuration = SpongeTicks.ticksOrInfinite(stack.getUseDuration((LivingEntity) (Object) this));
+            final Ticks useDuration = SpongeTicks.ticksOrInfinite(duration);
             event = SpongeEventFactory.createUseItemStackEventStart(PhaseTracker.getInstance().currentCause(),
                 useDuration, useDuration, snapshot);
         }
 
         if (SpongeCommon.post(event)) {
+            // The stack was already stored as the one in use, so we clear it because no use has started.
+            this.useItem = ItemStack.EMPTY;
             ci.cancel();
-        } else {
-            this.useItemRemaining = SpongeTicks.toSaturatedIntOrInfinite(event.remainingDuration());
+            return;
         }
-    }
-
-    @Redirect(method = "startUsingItem",
-        at = @At(value = "FIELD",
-            target = "Lnet/minecraft/world/entity/LivingEntity;useItemRemaining:I"))
-    private void impl$getItemDuration(final LivingEntity this$0, final int count) {
-        if (this.shadow$level().isClientSide) {
-            this.useItemRemaining = count;
-        }
-        // If we're on the server, do nothing, since we already set this field on onSetActiveItemStack
+        original.call(self, SpongeTicks.toSaturatedIntOrInfinite(event.remainingDuration()));
     }
 
     // A helper method for firing UseItemStackEvent sub-events
@@ -326,13 +334,15 @@ public abstract class LivingEntityMixin extends EntityMixin implements LivingEnt
         }
     }
 
-    @Redirect(method = "updateUsingItem",
-        at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/world/entity/LivingEntity;getUseItemRemainingTicks()I",
-            ordinal = 0))
-    private int impl$onGetRemainingItemDuration(final LivingEntity self) {
+    @Inject(method = "updateUsingItem", at = @At("HEAD"))
+    private void impl$throwUseItemTick(
+        final ItemStack stack,
+        final CallbackInfo ci,
+        @Share("tickCancelled") final LocalBooleanRef tickCancelled,
+        @Share("infiniteUse") final LocalBooleanRef infiniteUse
+    ) {
         if (this.shadow$level().isClientSide) {
-            return self.getUseItemRemainingTicks();
+            return;
         }
 
         final UseItemStackEvent.Tick event;
@@ -349,21 +359,40 @@ public abstract class LivingEntityMixin extends EntityMixin implements LivingEnt
         this.useItemRemaining = event.remainingDuration().isInfinite()
                 ? Constants.TickConversions.INFINITE_TICKS
                 : Math.max(SpongeTicks.toSaturatedIntOrInfinite(event.remainingDuration()), 1);
+        tickCancelled.set(event.isCancelled());
+        infiniteUse.set(event.remainingDuration().isInfinite());
+    }
 
-        if (event.isCancelled()) {
-            // Get prepared for some cool hacks: We're within the condition for updateItemUse
-            // So if we don't want it to call the method we just pass a value that makes the
-            // condition evaluate to false, so an integer >= 25
-            return 26;
-        }
-
-        return this.shadow$getUseItemRemainingTicks();
+    @WrapOperation(
+        method = "updateUsingItem",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/item/ItemStack;onUseTick(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/LivingEntity;I)V"
+        )
+    )
+    private void impl$passCancelledUseItemTick(
+        final ItemStack stack,
+        final Level level,
+        final LivingEntity self,
+        final int remaining,
+        final Operation<Void> original,
+        @Share("tickCancelled") final LocalBooleanRef tickCancelled
+    ) {
+        // A cancelled tick still reaches the item, but with 26 ticks left, which is too early in a meal for vanilla to
+        // play its sounds and particles. We change the argument here and not the stored duration, because a mod
+        // platform passes the stored duration to its own tick event and writes the result back.
+        original.call(stack, level, self, tickCancelled.get() ? 26 : remaining);
     }
 
     @Inject(method = "updateUsingItem",
             at = @At(value = "FIELD", target = "Lnet/minecraft/world/entity/LivingEntity;useItemRemaining:I", opcode = Opcodes.PUTFIELD), cancellable = true)
-    private void impl$dontReduceInfiniteRemainingItemDuration(final CallbackInfo ci) {
-        if (this.useItemRemaining == Constants.TickConversions.INFINITE_TICKS) {
+    private void impl$dontReduceInfiniteRemainingItemDuration(
+        final CallbackInfo ci,
+        @Share("infiniteUse") final LocalBooleanRef infiniteUse
+    ) {
+        // We go by what our own tick event left and not by the stored duration, because a mod platform stores a
+        // negative duration when a mod cancels its tick event, and that use has to end.
+        if (infiniteUse.get()) {
             ci.cancel();
         }
     }
@@ -384,7 +413,9 @@ public abstract class LivingEntityMixin extends EntityMixin implements LivingEnt
             final ItemStackSnapshot snapshot = ItemStackUtil.snapshotOf(this.useItem);
             final HandType handType = (HandType) (Object) this.shadow$getUsedItemHand();
             this.impl$addSelfToFrame(frame, snapshot, handType);
-            final Ticks useItemRemainingTicks = SpongeTicks.ticksOrInfinite(this.useItemRemaining);
+            // Vanilla finishes a use at zero, but a mod platform also finishes one that a mod's tick event left below
+            // zero. We report zero for those so that -1 is not read as an infinite duration that never finishes.
+            final Ticks useItemRemainingTicks = SpongeTicks.ticksOrInfinite(Math.max(this.useItemRemaining, 0));
             event = SpongeEventFactory.createUseItemStackEventFinish(PhaseTracker.getInstance().currentCause(),
                     useItemRemainingTicks, useItemRemainingTicks, snapshot);
         }

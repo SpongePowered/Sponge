@@ -35,6 +35,7 @@ import net.minecraft.world.level.block.CakeBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.entity.living.LivingEntityUseItemEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -42,6 +43,7 @@ import org.spongepowered.api.Sponge;
 import org.spongepowered.api.event.EventListener;
 import org.spongepowered.api.event.block.ChangeBlockEvent;
 import org.spongepowered.api.event.block.InteractBlockEvent;
+import org.spongepowered.api.event.item.inventory.UseItemStackEvent;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
 import org.spongepowered.common.test.gametest.SpongeGameTests;
@@ -271,6 +273,116 @@ public final class InteractionEventGameTests {
             helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
             helper.assertValueEqual(player.getFoodData().getFoodLevel(), 12, "food level");
             helper.assertValueEqual(breakEvents.get(), 0, "number of BreakEvents");
+            helper.succeed();
+        });
+    }
+
+    // A mod that shortens eating sets the duration in the start event, and plain Forge uses it
+    @GameTest
+    void useStartDurationIsKept(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.APPLE, 2));
+        player.getFoodData().setFoodLevel(10);
+        helper.runAfterDelay(1, () -> {
+            final Consumer<LivingEntityUseItemEvent.Start> shorten = event -> {
+                if (event.getEntity() == player) {
+                    event.setDuration(5);
+                }
+            };
+            MinecraftForge.EVENT_BUS.addListener(
+                EventPriority.NORMAL,
+                false,
+                LivingEntityUseItemEvent.Start.class,
+                shorten
+            );
+            try {
+                // The player starts eating while looking straight ahead, to the south
+                Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(shorten);
+            }
+
+            helper.assertTrue(player.isUsingItem(), "Expected the player to be eating");
+            helper.assertValueEqual(player.getUseItemRemainingTicks(), 5, "ticks left to eat");
+            helper.succeed();
+        });
+    }
+
+    // Plain Forge finishes the use on the tick whose event is cancelled. It stores -1 as the time left, which counts as
+    // used up, so the apple is eaten on that tick.
+    @GameTest
+    void cancellingTheUseTickFinishesTheUse(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.APPLE, 2));
+        player.getFoodData().setFoodLevel(10);
+        helper.runAfterDelay(1, () -> {
+            // The player starts eating while looking straight ahead, to the south
+            Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            helper.assertTrue(player.isUsingItem(), "Expected the player to start eating");
+            final Consumer<LivingEntityUseItemEvent.Tick> stop = event -> {
+                if (event.getEntity() == player) {
+                    event.setCanceled(true);
+                }
+            };
+            MinecraftForge.EVENT_BUS.addListener(
+                EventPriority.NORMAL,
+                false,
+                LivingEntityUseItemEvent.Tick.class,
+                stop
+            );
+            try {
+                // The server ticks a player through its connection, and nothing ticks the connection of a mock player
+                player.doTick();
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(stop);
+            }
+
+            helper.assertFalse(player.isUsingItem(), "Expected the use to end with the cancelled tick");
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "apples left in hand");
+            helper.assertValueEqual(player.getFoodData().getFoodLevel(), 14, "food level");
+            helper.succeed();
+        });
+    }
+
+    // A tick that a plugin cancels does not stop the use, as on SpongeVanilla. Forge's event still sees the real
+    // duration, and the use counts that tick down. An uncancelled tick does the same, so the test also counts the ticks
+    // that the plugin cancelled.
+    @GameTest
+    void cancellingTheUseTickInSpongeKeepsTheCountdown(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.APPLE, 2));
+        player.getFoodData().setFoodLevel(10);
+        helper.runAfterDelay(1, () -> {
+            // The player starts eating while looking straight ahead, to the south
+            Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            helper.assertValueEqual(player.getUseItemRemainingTicks(), 32, "ticks left to eat after the click");
+            final AtomicInteger quieted = new AtomicInteger();
+            final EventListener<UseItemStackEvent.Tick> quiet = event -> {
+                event.setCancelled(true);
+                quieted.incrementAndGet();
+            };
+            final List<Integer> forgeDurations = new ArrayList<>();
+            final Consumer<LivingEntityUseItemEvent.Tick> ticks = event -> {
+                if (event.getEntity() == player) {
+                    forgeDurations.add(event.getDuration());
+                }
+            };
+            SpongeGameTests.listen(UseItemStackEvent.Tick.class, quiet);
+            MinecraftForge.EVENT_BUS.addListener(
+                EventPriority.NORMAL,
+                false,
+                LivingEntityUseItemEvent.Tick.class,
+                ticks
+            );
+            try {
+                // The server ticks a player through its connection, and nothing ticks the connection of a mock player
+                player.doTick();
+            } finally {
+                Sponge.eventManager().unregisterListeners(quiet);
+                MinecraftForge.EVENT_BUS.unregister(ticks);
+            }
+
+            helper.assertValueEqual(quieted.get(), 1, "number of use ticks the plugin cancelled");
+            helper.assertValueEqual(forgeDurations, List.of(32), "durations of Forge's tick events");
+            helper.assertTrue(player.isUsingItem(), "Expected the player to still be eating");
+            helper.assertValueEqual(player.getUseItemRemainingTicks(), 31, "ticks left to eat after the tick");
             helper.succeed();
         });
     }
