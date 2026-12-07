@@ -34,6 +34,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Cod;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -45,6 +46,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.api.Sponge;
 import org.spongepowered.api.block.transaction.BlockTransaction;
+import org.spongepowered.api.block.transaction.BlockTransactionReceipt;
 import org.spongepowered.api.entity.Entity;
 import org.spongepowered.api.event.CompositeEvent;
 import org.spongepowered.api.event.Event;
@@ -60,6 +62,7 @@ import org.spongepowered.api.registry.RegistryTypes;
 import org.spongepowered.api.util.Ticks;
 import org.spongepowered.api.util.Tristate;
 import org.spongepowered.common.bridge.server.level.ServerPlayerGameModeBridge;
+import org.spongepowered.common.event.tracking.TrackingUtil;
 import org.spongepowered.common.test.gametest.EventRecorder;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
@@ -86,6 +89,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>A test registers its listeners right before its click and removes them right after it. The click runs to its end
  * in between, so the listeners see the events of that click and of nothing else.</p>
+ *
+ * <p>A test that looks into a composite writes down all of its children in the order the composite holds them. The
+ * change of the player's inventory is the last child, behind what the item's use changed, and each of those tests has
+ * that order in its one list of expected children.</p>
  */
 @GameTestGroup("interact_secondary")
 public final class InteractSecondaryGameTests {
@@ -96,6 +103,45 @@ public final class InteractSecondaryGameTests {
     private static final BlockPos BLOCK_ENTITY = new BlockPos(2, 1, 2);
     private static final BlockState LEVER = Blocks.LEVER.defaultBlockState()
         .setValue(LeverBlock.FACE, AttachFace.FLOOR);
+
+    // Vanilla places the stone on top of the clicked floor block and takes one stone from the hand
+    @GameTest
+    void placingABlockPostsOneInteractionWithItsChange(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
+        helper.runAfterDelay(1, () -> {
+            final List<String> pres = new ArrayList<>();
+            final List<String> posts = new ArrayList<>();
+            final List<String> children = new ArrayList<>();
+            final EventListener<Event> pre = event -> pres.add(event instanceof InteractBlockEvent ? "block" : "item");
+            final EventListener<CompositeEvent<?>> post = event -> {
+                posts.add(event instanceof InteractBlockEvent ? "block" : "item");
+                children.addAll(InteractSecondaryGameTests.children(helper, event.children()));
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Pre.class, pre);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Pre.class, pre);
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, post);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, post);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(pre);
+                Sponge.eventManager().unregisterListeners(post);
+            }
+
+            helper.assertValueEqual(pres, List.of("block"), "pre events");
+            helper.assertValueEqual(posts, List.of("block"), "post events");
+            // The slot change is the last child, behind what the item's use changed
+            helper.assertValueEqual(
+                children,
+                List.of("air -> stone at (1,1,1)", "NotifyNeighborBlockEvent", "slot 2 stone -> 1 stone"),
+                "children of the post event in order"
+            );
+            helper.assertBlockPresent(Blocks.STONE, InteractSecondaryGameTests.CENTER);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "stone left in hand");
+            helper.succeed();
+        });
+    }
 
     // A plugin that cancels the composite event of the click has the placement undone and the stone given back
     @GameTest
@@ -120,6 +166,154 @@ public final class InteractSecondaryGameTests {
             helper.assertValueEqual(posts.get(), 1, "number of post events");
             helper.assertBlockPresent(Blocks.AIR, InteractSecondaryGameTests.CENTER);
             helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "stone left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A protection plugin that only invalidates the placed block expects the player to keep the item, as a cancelled
+    // Forge place event does. The composite is posted ahead of its children, so it still holds the placement and the
+    // slot change as the click made them.
+    @GameTest
+    void invalidatingThePlacedBlockGivesTheItemBack(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
+        final BlockPos center = helper.absolutePos(InteractSecondaryGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final List<String> posts = new ArrayList<>();
+            final List<String> children = new ArrayList<>();
+            final EventListener<CompositeEvent<?>> post = event -> {
+                posts.add(event instanceof InteractBlockEvent ? "block" : "item");
+                children.addAll(InteractSecondaryGameTests.children(helper, event.children()));
+            };
+            final AtomicInteger invalidated = new AtomicInteger();
+            final EventListener<ChangeBlockEvent.All> protection = event -> {
+                for (final BlockTransaction transaction : event.transactions()) {
+                    if (transaction.original().position().equals(VecHelper.toVector3i(center))) {
+                        transaction.invalidate();
+                        invalidated.incrementAndGet();
+                    }
+                }
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, post);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, post);
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, protection);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(post);
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(posts, List.of("block"), "post events");
+            // The slot change is the last child, behind what the item's use changed
+            helper.assertValueEqual(
+                children,
+                List.of("air -> stone at (1,1,1)", "NotifyNeighborBlockEvent", "slot 2 stone -> 1 stone"),
+                "children of the post event in order"
+            );
+            helper.assertValueEqual(invalidated.get(), 1, "number of invalidated transactions");
+            helper.assertBlockPresent(Blocks.AIR, InteractSecondaryGameTests.CENTER);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "stone left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels only the change of the inventory keeps the stone in the hand, so the placed block is taken
+    // back as well. The block change is posted ahead of the inventory change, so a plugin that listens for it has seen
+    // it as valid by then. ChangeBlockEvent.Post lists the changes that stayed, and it leaves the placement out.
+    @GameTest
+    void cancellingTheSlotChangeOfAPlacementUndoesThePlacement(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
+        final BlockPos center = helper.absolutePos(InteractSecondaryGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final List<String> events = new ArrayList<>();
+            final EventListener<ChangeBlockEvent.All> changes = event -> {
+                for (final BlockTransaction transaction : event.transactions()) {
+                    if (transaction.original().position().equals(VecHelper.toVector3i(center))) {
+                        events.add(transaction.isValid() ? "valid block change" : "invalid block change");
+                    }
+                }
+            };
+            final EventListener<ChangeInventoryEvent> cancellation = event -> {
+                events.add("slot change");
+                event.setCancelled(true);
+            };
+            final EventListener<ChangeBlockEvent.Post> stayed = event -> {
+                for (final BlockTransactionReceipt receipt : event.receipts()) {
+                    if (receipt.originalBlock().position().equals(VecHelper.toVector3i(center))) {
+                        events.add("block change that stayed");
+                    }
+                }
+            };
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, changes);
+            SpongeGameTests.listen(ChangeInventoryEvent.class, cancellation);
+            SpongeGameTests.listen(ChangeBlockEvent.Post.class, stayed);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(changes);
+                Sponge.eventManager().unregisterListeners(cancellation);
+                Sponge.eventManager().unregisterListeners(stayed);
+            }
+
+            helper.assertValueEqual(
+                events,
+                List.of("valid block change", "slot change"),
+                "events of the placement in order"
+            );
+            helper.assertBlockPresent(Blocks.AIR, InteractSecondaryGameTests.CENTER);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "stone left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A cancelled pre event skips only its own click, so the second click places the stone
+    @GameTest
+    void cancellingThePreSkipsOnlyThatInteraction(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
+        helper.runAfterDelay(1, () -> {
+            final List<String> pres = new ArrayList<>();
+            final List<String> posts = new ArrayList<>();
+            final List<String> children = new ArrayList<>();
+            // Cancels the first click on a block and lets every later one through
+            final EventListener<InteractBlockEvent.Secondary.Pre> blockPre = event -> {
+                if (pres.isEmpty()) {
+                    event.setCancelled(true);
+                }
+                pres.add("block");
+            };
+            final EventListener<InteractItemEvent.Secondary.Pre> itemPre = event -> pres.add("item");
+            final EventListener<CompositeEvent<?>> post = event -> {
+                posts.add(event instanceof InteractBlockEvent ? "block" : "item");
+                children.addAll(InteractSecondaryGameTests.children(helper, event.children()));
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Pre.class, blockPre);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Pre.class, itemPre);
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, post);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, post);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+                helper.assertBlockPresent(Blocks.AIR, InteractSecondaryGameTests.CENTER);
+                helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "stone left after the cancelled click");
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(blockPre);
+                Sponge.eventManager().unregisterListeners(itemPre);
+                Sponge.eventManager().unregisterListeners(post);
+            }
+
+            helper.assertValueEqual(pres, List.of("block", "block"), "pre events");
+            helper.assertValueEqual(posts, List.of("block"), "post events");
+            // The slot change is the last child, behind what the item's use changed
+            helper.assertValueEqual(
+                children,
+                List.of("air -> stone at (1,1,1)", "NotifyNeighborBlockEvent", "slot 2 stone -> 1 stone"),
+                "children of the post event in order"
+            );
+            helper.assertBlockPresent(Blocks.STONE, InteractSecondaryGameTests.CENTER);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "stone left in hand");
             helper.succeed();
         });
     }
@@ -302,6 +496,282 @@ public final class InteractSecondaryGameTests {
         });
     }
 
+    // A spawn egg puts its mob on top of the clicked floor block and takes one egg from the hand. The egg is used on
+    // the block, so the click posts the block's composite event, and the spawn of the mob is a child of it.
+    @GameTest
+    void usingASpawnEggPostsOneInteractionWithItsSpawn(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.PIG_SPAWN_EGG, 2));
+        helper.runAfterDelay(1, () -> {
+            final List<String> pres = new ArrayList<>();
+            final List<String> posts = new ArrayList<>();
+            final List<String> children = new ArrayList<>();
+            final EventListener<Event> pre = event -> pres.add(event instanceof InteractBlockEvent ? "block" : "item");
+            final EventListener<CompositeEvent<?>> post = event -> {
+                posts.add(event instanceof InteractBlockEvent ? "block" : "item");
+                children.addAll(InteractSecondaryGameTests.children(helper, event.children()));
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Pre.class, pre);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Pre.class, pre);
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, post);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, post);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(pre);
+                Sponge.eventManager().unregisterListeners(post);
+            }
+
+            helper.assertValueEqual(pres, List.of("block"), "pre events");
+            helper.assertValueEqual(posts, List.of("block"), "post events");
+            // The slot change is the last child, behind what the item's use changed
+            helper.assertValueEqual(
+                children,
+                List.of("spawn pig", "slot 2 pig_spawn_egg -> 1 pig_spawn_egg"),
+                "children of the post event in order"
+            );
+            helper.assertEntitiesPresent(EntityType.PIG, 1);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "eggs left in hand");
+            // The pig is removed, so that it cannot walk in among the other tests of the batch
+            helper.getEntities(EntityType.PIG).forEach(pig -> pig.discard());
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the spawn of a spawn egg's mob leaves nothing that resulted from the egg's use, so the
+    // player keeps the egg.
+    @GameTest
+    void cancellingTheSpawnOfASpawnEggGivesTheEggBack(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.PIG_SPAWN_EGG, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<SpawnEntityEvent> cancellation = event -> {
+                cancelled.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(SpawnEntityEvent.class, cancellation);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled spawns");
+            helper.assertEntityNotPresent(EntityType.PIG);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "eggs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels only the change of the inventory keeps both eggs in the hand, so the mob is removed from
+    // the world
+    @GameTest
+    void cancellingTheSlotChangeOfASpawnEggRemovesTheMob(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.PIG_SPAWN_EGG, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<ChangeInventoryEvent> cancellation = event -> {
+                cancelled.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(ChangeInventoryEvent.class, cancellation);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled inventory changes");
+            helper.assertEntityNotPresent(EntityType.PIG);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "eggs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the composite event of the click has the mob removed and the egg given back
+    @GameTest
+    void cancellingTheInteractionOfASpawnEggUndoesTheSpawn(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.PIG_SPAWN_EGG, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger posts = new AtomicInteger();
+            // Cancels the composite event of the click, whether it is the block's or the item's
+            final EventListener<CompositeEvent<?>> cancellation = event -> {
+                posts.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, cancellation);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, cancellation);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(posts.get(), 1, "number of post events");
+            helper.assertEntityNotPresent(EntityType.PIG);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "eggs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the pre event of the mob's spawn keeps the mob out of the world. Vanilla takes the egg from
+    // the hand all the same. The use resulted in nothing but that cancelled spawn, so the change of the inventory is
+    // cancelled and the player keeps the egg. The composite is posted ahead of its children, so it still holds the slot
+    // change as the click made it.
+    @GameTest
+    void cancellingTheSpawnPreOfASpawnEggKeepsTheEgg(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.PIG_SPAWN_EGG, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger refused = new AtomicInteger();
+            final List<String> posts = new ArrayList<>();
+            final List<String> children = new ArrayList<>();
+            final EventListener<SpawnEntityEvent.Pre> refusal = event -> {
+                refused.incrementAndGet();
+                event.setCancelled(true);
+            };
+            final EventListener<CompositeEvent<?>> post = event -> {
+                posts.add(event instanceof InteractBlockEvent ? "block" : "item");
+                children.addAll(InteractSecondaryGameTests.children(helper, event.children()));
+            };
+            SpongeGameTests.listen(SpawnEntityEvent.Pre.class, refusal);
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, post);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, post);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(refusal);
+                Sponge.eventManager().unregisterListeners(post);
+            }
+
+            helper.assertValueEqual(refused.get(), 1, "number of refused spawns");
+            helper.assertValueEqual(posts, List.of("block"), "post events");
+            helper.assertValueEqual(
+                children,
+                List.of("slot 2 pig_spawn_egg -> 1 pig_spawn_egg"),
+                "children of the post event"
+            );
+            helper.assertEntityNotPresent(EntityType.PIG);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "eggs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // An armor stand is put on top of the clicked floor block as the mob of a spawn egg is, and one is taken from the
+    // hand. Its spawn is a child of the block's composite event as well.
+    @GameTest
+    void placingAnArmorStandPostsOneInteractionWithItsSpawn(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.ARMOR_STAND, 2));
+        helper.runAfterDelay(1, () -> {
+            final List<String> posts = new ArrayList<>();
+            final List<String> children = new ArrayList<>();
+            final EventListener<CompositeEvent<?>> post = event -> {
+                posts.add(event instanceof InteractBlockEvent ? "block" : "item");
+                children.addAll(InteractSecondaryGameTests.children(helper, event.children()));
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, post);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, post);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(post);
+            }
+
+            helper.assertValueEqual(posts, List.of("block"), "post events");
+            // The slot change is the last child, behind what the item's use changed
+            helper.assertValueEqual(
+                children,
+                List.of("spawn armor_stand", "slot 2 armor_stand -> 1 armor_stand"),
+                "children of the post event in order"
+            );
+            helper.assertEntitiesPresent(EntityType.ARMOR_STAND, 1);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "armor stands left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the spawn of the armor stand leaves nothing of it in the world, so the player keeps it
+    @GameTest
+    void cancellingTheSpawnOfAnArmorStandGivesItBack(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.ARMOR_STAND, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<SpawnEntityEvent> cancellation = event -> {
+                cancelled.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(SpawnEntityEvent.class, cancellation);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled spawns");
+            helper.assertEntityNotPresent(EntityType.ARMOR_STAND);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "armor stands left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels only the change of the inventory keeps both armor stands in the hand, so the placed one is
+    // removed from the world, or the player would have it twice
+    @GameTest
+    void cancellingTheSlotChangeOfAnArmorStandRemovesIt(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.ARMOR_STAND, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<ChangeInventoryEvent> cancellation = event -> {
+                cancelled.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(ChangeInventoryEvent.class, cancellation);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled inventory changes");
+            helper.assertEntityNotPresent(EntityType.ARMOR_STAND);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "armor stands left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the composite event of the click has the armor stand removed and given back
+    @GameTest
+    void cancellingTheInteractionOfAnArmorStandUndoesTheSpawn(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.ARMOR_STAND, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger posts = new AtomicInteger();
+            // Cancels the composite event of the click, whether it is the block's or the item's
+            final EventListener<CompositeEvent<?>> cancellation = event -> {
+                posts.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, cancellation);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, cancellation);
+            try {
+                Clicks.rightClickTopOf(helper, player, InteractSecondaryGameTests.FLOOR);
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(posts.get(), 1, "number of post events");
+            helper.assertEntityNotPresent(EntityType.ARMOR_STAND);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "armor stands left in hand");
+            helper.succeed();
+        });
+    }
+
     // Vanilla throws the snowball and takes one from the hand. A click at no block posts only the item's events.
     @GameTest
     void throwingASnowballPostsOneInteractionWithItsSpawn(final GameTestHelper helper) {
@@ -440,6 +910,102 @@ public final class InteractSecondaryGameTests {
         });
     }
 
+    // A plugin that cancels only the change of the inventory keeps both snowballs in the hand, so the thrown one is
+    // removed from the world.
+    @GameTest
+    void cancellingTheSlotChangeOfASnowballRemovesTheSnowball(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.SNOWBALL, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<ChangeInventoryEvent> cancellation = event -> {
+                cancelled.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(ChangeInventoryEvent.class, cancellation);
+            try {
+                // The player throws straight ahead, to the south
+                Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled inventory changes");
+            helper.assertEntityNotPresent(EntityType.SNOWBALL);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "snowballs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the spawn of the thrown snowball leaves nothing of the throw in the world, so the player
+    // keeps the snowball
+    @GameTest
+    void cancellingTheSpawnOfASnowballGivesItBack(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.SNOWBALL, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<SpawnEntityEvent> cancellation = event -> {
+                cancelled.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(SpawnEntityEvent.class, cancellation);
+            try {
+                // The player throws straight ahead, to the south
+                Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled spawns");
+            helper.assertEntityNotPresent(EntityType.SNOWBALL);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "snowballs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the pre event of the snowball's spawn keeps the snowball out of the world. Vanilla takes
+    // one from the hand all the same. The use resulted in nothing but that cancelled spawn, so the change of the
+    // inventory is cancelled without being posted, and the player keeps the snowball. The composite is posted ahead of
+    // its children, so it still holds the slot change as the click made it.
+    @GameTest
+    void cancellingTheSpawnPreOfASnowballKeepsTheSnowball(final GameTestHelper helper) {
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.SNOWBALL, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger refused = new AtomicInteger();
+            final AtomicInteger slotChanges = new AtomicInteger();
+            final List<String> posts = new ArrayList<>();
+            final List<String> children = new ArrayList<>();
+            final EventListener<SpawnEntityEvent.Pre> refusal = event -> {
+                refused.incrementAndGet();
+                event.setCancelled(true);
+            };
+            final EventListener<ChangeInventoryEvent> slotChange = event -> slotChanges.incrementAndGet();
+            final EventListener<CompositeEvent<?>> post = event -> {
+                posts.add(event instanceof InteractBlockEvent ? "block" : "item");
+                children.addAll(InteractSecondaryGameTests.children(helper, event.children()));
+            };
+            SpongeGameTests.listen(SpawnEntityEvent.Pre.class, refusal);
+            SpongeGameTests.listen(ChangeInventoryEvent.class, slotChange);
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, post);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, post);
+            try {
+                // The player throws straight ahead, to the south
+                Clicks.rightClickLookingAt(player, player.getEyePosition().add(0.0, 0.0, 1.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(refusal);
+                Sponge.eventManager().unregisterListeners(slotChange);
+                Sponge.eventManager().unregisterListeners(post);
+            }
+
+            helper.assertValueEqual(refused.get(), 1, "number of refused spawns");
+            helper.assertValueEqual(posts, List.of("item"), "post events");
+            helper.assertValueEqual(children, List.of("slot 2 snowball -> 1 snowball"), "children of the post event");
+            helper.assertValueEqual(slotChanges.get(), 0, "number of posted inventory changes");
+            helper.assertEntityNotPresent(EntityType.SNOWBALL);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "snowballs left in hand");
+            helper.succeed();
+        });
+    }
+
     // Vanilla puts water on top of the floor block and leaves an empty bucket. A bucket is used as an item, so the
     // click posts the item's composite event and none for the block.
     @GameTest
@@ -512,6 +1078,211 @@ public final class InteractSecondaryGameTests {
         });
     }
 
+    // A protection plugin that only invalidates the water of an emptied bucket expects the player to keep the full
+    // bucket, as the player keeps the stone of a placement whose block was invalidated
+    @GameTest
+    void invalidatingTheWaterOfABucketGivesTheBucketBack(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.WATER_BUCKET));
+        final BlockPos floor = helper.absolutePos(InteractSecondaryGameTests.FLOOR);
+        final BlockPos center = helper.absolutePos(InteractSecondaryGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger invalidated = new AtomicInteger();
+            final EventListener<ChangeBlockEvent.All> protection = event -> {
+                for (final BlockTransaction transaction : event.transactions()) {
+                    if (transaction.original().position().equals(VecHelper.toVector3i(center))) {
+                        transaction.invalidate();
+                        invalidated.incrementAndGet();
+                    }
+                }
+            };
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, protection);
+            try {
+                // The player empties the bucket onto the top of the floor block
+                Clicks.rightClickLookingAt(player, Vec3.atCenterOf(floor).add(0.0, 0.5, 0.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(invalidated.get(), 1, "number of invalidated transactions");
+            helper.assertBlockPresent(Blocks.AIR, InteractSecondaryGameTests.CENTER);
+            helper.assertValueEqual(player.getMainHandItem().getItem(), Items.WATER_BUCKET, "item in hand");
+            helper.succeed();
+        });
+    }
+
+    // A bucket of fish puts its water on top of the floor block, puts its fish into the water and leaves an empty
+    // bucket. The fish is spawned by the same use as the water, so its event is a child of the composite as well.
+    @GameTest
+    void emptyingABucketOfFishPostsOneInteractionWithItsChanges(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.COD_BUCKET));
+        final BlockPos floor = helper.absolutePos(InteractSecondaryGameTests.FLOOR);
+        helper.runAfterDelay(1, () -> {
+            final List<String> posts = new ArrayList<>();
+            final List<String> children = new ArrayList<>();
+            final EventListener<CompositeEvent<?>> post = event -> {
+                posts.add(event instanceof InteractBlockEvent ? "block" : "item");
+                children.addAll(InteractSecondaryGameTests.children(helper, event.children()));
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, post);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, post);
+            try {
+                // The player empties the bucket onto the top of the floor block
+                Clicks.rightClickLookingAt(player, Vec3.atCenterOf(floor).add(0.0, 0.5, 0.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(post);
+            }
+
+            helper.assertValueEqual(posts, List.of("item"), "post events");
+            // The slot change is the last child, behind what the item's use changed
+            helper.assertValueEqual(
+                children,
+                List.of(
+                    "air -> water at (1,1,1)",
+                    "ScheduleBlockUpdateEvent",
+                    "NotifyNeighborBlockEvent",
+                    "spawn cod",
+                    "slot 1 cod_bucket -> 1 bucket"
+                ),
+                "children of the post event in order"
+            );
+            helper.assertBlockPresent(Blocks.WATER, InteractSecondaryGameTests.CENTER);
+            helper.assertValueEqual(helper.findEntities(EntityType.COD, 1, 1, 1, 3.0).size(), 1, "number of cod");
+            helper.assertValueEqual(player.getMainHandItem().getItem(), Items.BUCKET, "item in hand");
+            // The fish and the water are removed, so that they cannot get among the other tests of the batch
+            helper.findEntities(EntityType.COD, 1, 1, 1, 3.0).forEach(cod -> cod.discard());
+            helper.setBlock(InteractSecondaryGameTests.CENTER, Blocks.AIR);
+            helper.succeed();
+        });
+    }
+
+    // The fish of a bucket of fish is only put out with its water. A plugin that invalidates the water has the fish
+    // taken back with it before the spawn is posted, and then nothing of what the bucket held is left in the world, so
+    // the player keeps the full bucket.
+    @GameTest
+    void invalidatingTheWaterOfABucketOfFishGivesTheBucketBack(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.COD_BUCKET));
+        final BlockPos floor = helper.absolutePos(InteractSecondaryGameTests.FLOOR);
+        final BlockPos center = helper.absolutePos(InteractSecondaryGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger invalidated = new AtomicInteger();
+            final EventListener<ChangeBlockEvent.All> protection = event -> {
+                for (final BlockTransaction transaction : event.transactions()) {
+                    if (transaction.original().position().equals(VecHelper.toVector3i(center))) {
+                        transaction.invalidate();
+                        invalidated.incrementAndGet();
+                    }
+                }
+            };
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, protection);
+            try {
+                // The player empties the bucket onto the top of the floor block
+                Clicks.rightClickLookingAt(player, Vec3.atCenterOf(floor).add(0.0, 0.5, 0.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(invalidated.get(), 1, "number of invalidated transactions");
+            helper.assertBlockPresent(Blocks.AIR, InteractSecondaryGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.COD);
+            helper.assertValueEqual(player.getMainHandItem().getItem(), Items.COD_BUCKET, "item in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels only the spawn of the fish leaves the water of the bucket in the world. That water still
+    // resulted from the bucket's use, so the player is left with the empty bucket and gets nothing back.
+    @GameTest
+    void cancellingTheSpawnOfABucketOfFishKeepsTheWater(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.COD_BUCKET));
+        final BlockPos floor = helper.absolutePos(InteractSecondaryGameTests.FLOOR);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<SpawnEntityEvent> cancellation = event -> {
+                if (event.entities().stream().anyMatch(entity -> entity instanceof Cod)) {
+                    cancelled.incrementAndGet();
+                    event.setCancelled(true);
+                }
+            };
+            SpongeGameTests.listen(SpawnEntityEvent.class, cancellation);
+            try {
+                // The player empties the bucket onto the top of the floor block
+                Clicks.rightClickLookingAt(player, Vec3.atCenterOf(floor).add(0.0, 0.5, 0.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled spawns");
+            helper.assertBlockPresent(Blocks.WATER, InteractSecondaryGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.COD);
+            helper.assertValueEqual(player.getMainHandItem().getItem(), Items.BUCKET, "item in hand");
+            // The water is removed, so that it cannot flow on among the other tests of the batch
+            helper.setBlock(InteractSecondaryGameTests.CENTER, Blocks.AIR);
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels only the change of the inventory keeps the bucket of fish in the hand, so the water and the
+    // fish are taken back as well, or the player would have the fish twice. The fish is in the world by then, so it is
+    // removed from it.
+    @GameTest
+    void cancellingTheSlotChangeOfABucketOfFishUndoesTheWaterAndTheFish(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.COD_BUCKET));
+        final BlockPos floor = helper.absolutePos(InteractSecondaryGameTests.FLOOR);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<ChangeInventoryEvent> cancellation = event -> {
+                cancelled.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(ChangeInventoryEvent.class, cancellation);
+            try {
+                // The player empties the bucket onto the top of the floor block
+                Clicks.rightClickLookingAt(player, Vec3.atCenterOf(floor).add(0.0, 0.5, 0.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled inventory changes");
+            helper.assertBlockPresent(Blocks.AIR, InteractSecondaryGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.COD);
+            helper.assertValueEqual(player.getMainHandItem().getItem(), Items.COD_BUCKET, "item in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels only the change of the inventory keeps the full bucket in the hand, so the water that it
+    // poured is taken back as well.
+    @GameTest
+    void cancellingTheSlotChangeOfABucketUndoesTheWater(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.WATER_BUCKET));
+        final BlockPos floor = helper.absolutePos(InteractSecondaryGameTests.FLOOR);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<ChangeInventoryEvent> cancellation = event -> {
+                cancelled.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(ChangeInventoryEvent.class, cancellation);
+            try {
+                // The player empties the bucket onto the top of the floor block
+                Clicks.rightClickLookingAt(player, Vec3.atCenterOf(floor).add(0.0, 0.5, 0.0));
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled inventory changes");
+            helper.assertBlockPresent(Blocks.AIR, InteractSecondaryGameTests.CENTER);
+            helper.assertValueEqual(player.getMainHandItem().getItem(), Items.WATER_BUCKET, "item in hand");
+            helper.succeed();
+        });
+    }
+
     // Mods use an item through a player's game mode from the tick of a block entity, where no packet of a client is
     // being handled. That use posts the same composite event as a click does, with the same children. The tick of a
     // block entity captures no slot changes, so Sponge runs the use in a phase of its own, as it runs a click on a
@@ -574,6 +1345,84 @@ public final class InteractSecondaryGameTests {
         });
     }
 
+    // A plugin that cancels the spawn of a snowball thrown without a packet leaves nothing of the throw in the world,
+    // so the player keeps the snowball
+    @GameTest
+    void cancellingTheSpawnOfAUseWithoutAPacketGivesTheSnowballBack(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.BLOCK_ENTITY, Blocks.BEACON);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.SNOWBALL, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<SpawnEntityEvent> cancellation = event -> {
+                cancelled.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(SpawnEntityEvent.class, cancellation);
+            try {
+                Clicks.useHeldItemInTickOf(helper, player, InteractSecondaryGameTests.BLOCK_ENTITY);
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled spawns");
+            helper.assertEntityNotPresent(EntityType.SNOWBALL);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "snowballs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels only the change of the inventory of a use without a packet keeps both snowballs in the
+    // hand, so the thrown one is removed from the world
+    @GameTest
+    void cancellingTheSlotChangeOfAUseWithoutAPacketRemovesTheSnowball(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.BLOCK_ENTITY, Blocks.BEACON);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.SNOWBALL, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<ChangeInventoryEvent> cancellation = event -> {
+                cancelled.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(ChangeInventoryEvent.class, cancellation);
+            try {
+                Clicks.useHeldItemInTickOf(helper, player, InteractSecondaryGameTests.BLOCK_ENTITY);
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled inventory changes");
+            helper.assertEntityNotPresent(EntityType.SNOWBALL);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "snowballs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the pre event of the spawn of a snowball thrown without a packet keeps the snowball out of
+    // the world, and the player keeps it in the hand, as after a click
+    @GameTest
+    void cancellingTheSpawnPreOfAUseWithoutAPacketKeepsTheSnowball(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.BLOCK_ENTITY, Blocks.BEACON);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.SNOWBALL, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger refused = new AtomicInteger();
+            final EventListener<SpawnEntityEvent.Pre> refusal = event -> {
+                refused.incrementAndGet();
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(SpawnEntityEvent.Pre.class, refusal);
+            try {
+                Clicks.useHeldItemInTickOf(helper, player, InteractSecondaryGameTests.BLOCK_ENTITY);
+            } finally {
+                Sponge.eventManager().unregisterListeners(refusal);
+            }
+
+            helper.assertValueEqual(refused.get(), 1, "number of refused spawns");
+            helper.assertEntityNotPresent(EntityType.SNOWBALL);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "snowballs left in hand");
+            helper.succeed();
+        });
+    }
+
     // A cancelled pre event of a use without a packet skips only that use and posts no composite event for it. The
     // second use throws its snowball and posts the only composite event.
     @GameTest
@@ -607,6 +1456,54 @@ public final class InteractSecondaryGameTests {
             helper.assertValueEqual(posts.get(), 1, "number of post events");
             helper.assertEntityPresent(EntityType.SNOWBALL);
             helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "snowballs left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A mod also uses an item on a block for its fake player from a block entity's tick. That click has always run in a
+    // phase of its own, so it posts the same composite event with the same children as a player's click. A plugin that
+    // cancels the composite event has the placement undone and the stone given back.
+    @GameTest
+    void cancellingTheInteractionOfAPlacementWithoutAPacketUndoesThePlacement(final GameTestHelper helper) {
+        helper.setBlock(InteractSecondaryGameTests.FLOOR, Blocks.SMOOTH_STONE);
+        helper.setBlock(InteractSecondaryGameTests.BLOCK_ENTITY, Blocks.BEACON);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.STONE, 2));
+        final BlockPos floor = helper.absolutePos(InteractSecondaryGameTests.FLOOR);
+        helper.runAfterDelay(1, () -> {
+            final List<String> posts = new ArrayList<>();
+            final List<String> children = new ArrayList<>();
+            // Cancels the composite event of the click, whether it is the block's or the item's
+            final EventListener<CompositeEvent<?>> cancellation = event -> {
+                posts.add(event instanceof InteractBlockEvent ? "block" : "item");
+                children.addAll(InteractSecondaryGameTests.children(helper, event.children()));
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, cancellation);
+            SpongeGameTests.listen(InteractItemEvent.Secondary.Post.class, cancellation);
+            try {
+                // Runs the click inside the tick of the beacon's block entity, as a mod's fake player places blocks
+                TrackingUtil.tickTileEntity(helper.getBlockEntity(InteractSecondaryGameTests.BLOCK_ENTITY), () -> {
+                    player.gameMode.useItemOn(
+                        player,
+                        helper.getLevel(),
+                        player.getMainHandItem(),
+                        InteractionHand.MAIN_HAND,
+                        new BlockHitResult(Vec3.atCenterOf(floor).add(0.0, 0.5, 0.0), Direction.UP, floor, false)
+                    );
+                });
+            } finally {
+                Sponge.eventManager().unregisterListeners(cancellation);
+            }
+
+            helper.assertValueEqual(posts, List.of("block"), "post events");
+            // The slot change is the last child, behind what the item's use changed
+            helper.assertValueEqual(
+                children,
+                List.of("air -> stone at (1,1,1)", "NotifyNeighborBlockEvent", "slot 2 stone -> 1 stone"),
+                "children of the post event in order"
+            );
+            helper.assertBlockPresent(Blocks.AIR, InteractSecondaryGameTests.CENTER);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "stone left in hand");
             helper.succeed();
         });
     }

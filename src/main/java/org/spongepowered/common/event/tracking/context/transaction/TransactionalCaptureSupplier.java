@@ -28,6 +28,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMultimap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -51,6 +52,7 @@ import org.spongepowered.common.event.tracking.context.ICaptureSupplier;
 import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.type.TransactionType;
+import org.spongepowered.common.event.tracking.context.transaction.world.SpawnEntityTransaction;
 import org.spongepowered.common.world.SpongeBlockChangeFlag;
 
 import java.lang.ref.WeakReference;
@@ -85,6 +87,12 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
     private final Map<Position, ChangeBlock> latestChanges = new HashMap<>();
     // Each position that a platform capture changed, as it was before the capture, until a change logged here takes it
     private final Map<Position, SpongeBlockSnapshot> captureOriginals = new HashMap<>();
+    // The block changes of the growths that ran inside this phase, each thrown by a phase of its own, until an item's
+    // inventory change takes them as resulting from its use
+    private final List<ChangeBlock> growth = new ArrayList<>();
+    // The entity spawns that were refused before they could be logged, as a plugin refuses one with the pre event. They
+    // are cancelled and never logged.
+    private final List<SpawnEntityTransaction> refusedSpawns = new ArrayList<>();
 
     private record Position(ResourceKey world, BlockPos pos) {}
 
@@ -195,12 +203,13 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
 
     /**
      * Marks the end of what is logged at the current depth, the side effect that is running or the top level, so that
-     * the block changes logged there afterwards can be listed with {@link #blockChangesSince(Mark)}.
+     * the block changes logged there afterwards can be listed with {@link #blockChangesSince(Mark)}, and the entity
+     * spawns with {@link #spawnsSince(Mark)}.
      *
      * @return The mark
      */
     public Mark mark() {
-        return new Mark(this.effect, this.effect == null ? this.tail : this.effect.tail);
+        return new Mark(this.effect, this.effect == null ? this.tail : this.effect.tail, this.refusedSpawns.size());
     }
 
     /**
@@ -229,13 +238,88 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
     }
 
     /**
+     * Lists the entity spawns logged at the depth of the mark since it was made, in the order they were logged. These
+     * are the entities spawned directly by the code that ran since then, as a bucket of fish spawns its fish, without
+     * the entities that the side effects of a block change spawned under it.
+     *
+     * @param mark The mark made before the code ran
+     * @return The entity spawns, empty if the transactions were processed since the mark
+     */
+    public List<SpawnEntityTransaction> spawnsSince(final Mark mark) {
+        final List<SpawnEntityTransaction> spawns = new ArrayList<>();
+        @Nullable GameTransaction<@NonNull ?> pointer;
+        if (mark.last != null) {
+            pointer = mark.last.next;
+        } else {
+            pointer = mark.effect == null ? this.head : mark.effect.head;
+        }
+        while (pointer != null) {
+            if (pointer instanceof final SpawnEntityTransaction spawn) {
+                spawns.add(spawn);
+            }
+            pointer = pointer.next;
+        }
+        return spawns;
+    }
+
+    /**
+     * Lists what the use of an item made directly since the mark was made, its block changes and then its entity
+     * spawns. An entity that is spawned along with block changes cannot stay without them, as the fish of a bucket of
+     * fish cannot stay without the water of that bucket, so each spawn is made to depend on the block changes.
+     *
+     * <p>The spawns that were refused since the mark are listed last. They are cancelled already, so the inventory
+     * change of a use that resulted in nothing but refused spawns is cancelled, see
+     * {@link #keepRefusedSpawn(PhaseContext, ServerLevel, Entity)}.</p>
+     *
+     * @param mark The mark made before the item was used
+     * @return The block changes and the entity spawns, empty if the transactions were processed since the mark
+     */
+    public List<GameTransaction<@NonNull ?>> resultingSince(final Mark mark) {
+        final List<ChangeBlock> changes = this.blockChangesSince(mark);
+        final List<SpawnEntityTransaction> spawns = this.spawnsSince(mark);
+        spawns.forEach(spawn -> spawn.dependOn(changes));
+        final List<GameTransaction<@NonNull ?>> resulting = new ArrayList<>(changes);
+        resulting.addAll(spawns);
+        if (this.refusedSpawns.size() > mark.refusedSpawns) {
+            resulting.addAll(this.refusedSpawns.subList(mark.refusedSpawns, this.refusedSpawns.size()));
+        }
+        return resulting;
+    }
+
+    /**
+     * Keeps an entity spawn that a plugin refused by cancelling its SpawnEntityEvent.Pre. The entity is not added to
+     * the world and no event is thrown for its spawn, so the spawn is not logged. Vanilla uses an item up once the
+     * item has asked for its entity all the same, so the spawn is kept as a cancelled one for the inventory change of
+     * that use, see {@link #resultingSince(Mark)}. The player gets the item back from a use that resulted in nothing
+     * but cancelled spawns, as when a plugin cancels the SpawnEntityEvent of a spawn that was logged.
+     *
+     * @param context The context that the spawn was asked for in
+     * @param level The level that the entity was to be added to
+     * @param entity The entity that was refused
+     */
+    public void keepRefusedSpawn(final PhaseContext<@NonNull ?> context, final ServerLevel level, final Entity entity) {
+        final SpawnEntityTransaction refused = new SpawnEntityTransaction(
+            () -> level,
+            entity,
+            context.getSpawnTypeForTransaction(entity)
+        );
+        refused.markCancelled();
+        this.refusedSpawns.add(refused);
+    }
+
+    /**
      * Where the next transaction at a depth goes: after the last transaction logged at that depth when the mark was
      * made, or at the head of the depth if nothing was logged there yet.
      *
      * @param effect The side effect that was running, or null at the top level
      * @param last The last transaction logged at that depth, if any
+     * @param refusedSpawns The number of entity spawns that had been refused in the context by then
      */
-    public record Mark(@Nullable ResultingTransactionBySideEffect effect, @Nullable GameTransaction<@NonNull ?> last) {}
+    public record Mark(
+        @Nullable ResultingTransactionBySideEffect effect,
+        @Nullable GameTransaction<@NonNull ?> last,
+        int refusedSpawns
+    ) {}
 
     @SuppressWarnings("DeprecatedIsStillUsed")
     @Deprecated
@@ -286,6 +370,8 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
         this.effect = null;
         this.latestChanges.clear();
         this.captureOriginals.clear();
+        this.growth.clear();
+        this.refusedSpawns.clear();
     }
 
     /**
@@ -357,6 +443,24 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
         this.captureOriginals.clear();
     }
 
+    /**
+     * Keeps the block changes of a growth that ran inside the phase of this supplier. The growth is thrown by a phase
+     * of its own, which ends before the item that was used for it logs its inventory change. That change takes them
+     * from here, see {@link #takeGrowth()}.
+     *
+     * @param grown The block changes that the growth made, as its phase left them
+     */
+    public void keepGrowth(final List<ChangeBlock> grown) {
+        this.growth.addAll(grown);
+    }
+
+    @Override
+    public List<ChangeBlock> takeGrowth() {
+        final List<ChangeBlock> grown = List.copyOf(this.growth);
+        this.growth.clear();
+        return grown;
+    }
+
     @Override
     public @Nullable ChangeBlock latestChange(final ResourceKey world, final BlockPos pos) {
         return this.latestChanges.get(new Position(world, pos));
@@ -377,8 +481,10 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
         for (final EventByTransaction<@NonNull ?> eventWithTransactions : batched) {
             final Event event = eventWithTransactions.event();
             final boolean parentOrDeciderCancelled = eventWithTransactions.isParentOrDeciderCancelled();
-            // Only a cancellation so far can have cancelled what caused these
-            if (cancelledAny && !parentOrDeciderCancelled) {
+            // What caused these can have been cancelled before this supplier was processed, as a growth that resulted
+            // from an item's use is thrown by a phase of its own, and a spawn that a plugin refused was never logged at
+            // all. So they are asked even when nothing was cancelled here so far.
+            if (!parentOrDeciderCancelled) {
                 eventWithTransactions.transactions().forEach(GameTransaction::cancelIfCauseCancelled);
             }
             if (parentOrDeciderCancelled || eventWithTransactions.transactions().stream().allMatch(transaction -> transaction.cancelled)) {
@@ -400,6 +506,7 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
             for (final GameTransaction<@NonNull ?> transaction : eventWithTransactions.transactions()) {
                 if (transaction.cancelled) {
                     ((GameTransaction) transaction).markEventAsCancelledIfNecessary(eventWithTransactions.event());
+                    transaction.cancelDependents();
                 }
                 if (!transaction.cancelled) {
                     ((GameTransaction) transaction).postProcessEvent(context, event);
@@ -562,6 +669,8 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
     public void reset() {
         this.latestChanges.clear();
         this.captureOriginals.clear();
+        this.growth.clear();
+        this.refusedSpawns.clear();
         if (this.head != null) {
             this.head = null;
             this.tail = null;

@@ -32,6 +32,7 @@ import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.TntBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.entity.living.Living;
 import org.spongepowered.api.event.CauseStackManager;
@@ -45,9 +46,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.LocalCapture;
 import org.spongepowered.common.bridge.explosives.FusedExplosiveBridge;
 import org.spongepowered.common.bridge.world.entity.item.PrimedTntBridge;
+import org.spongepowered.common.bridge.world.level.LevelBridge;
 import org.spongepowered.common.event.ShouldFire;
+import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
+import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
+import org.spongepowered.common.event.tracking.context.transaction.world.SpawnEntityTransaction;
 import org.spongepowered.common.mixin.core.block.BlockMixin;
+
+import java.util.function.BooleanSupplier;
 
 @Mixin(TntBlock.class)
 public abstract class TntBlockMixin extends BlockMixin {
@@ -55,8 +62,34 @@ public abstract class TntBlockMixin extends BlockMixin {
     private boolean primeCancelled;
 
     private boolean impl$onRemove(Level world, BlockPos pos, boolean isMoving) {
-        final boolean removed = !this.primeCancelled && world.removeBlock(pos, isMoving);
+        final boolean removed = !this.primeCancelled
+            && TntBlockMixin.impl$removePrimed(world, () -> world.removeBlock(pos, isMoving));
         this.primeCancelled = false;
+        return removed;
+    }
+
+    /**
+     * Runs the removal of a TNT block that has just primed, and ties the change of that removal to the spawn of the
+     * primed TNT, which was logged right ahead of it. The TNT is in the world once, as its block or as its entity, so
+     * a plugin that rolls one of the two back has the other one rolled back with it.
+     *
+     * @param level The level that the TNT is in
+     * @param removal The removal of the TNT block
+     * @return What the removal returned
+     */
+    private static boolean impl$removePrimed(final Level level, final BooleanSupplier removal) {
+        if (((LevelBridge) level).bridge$isFake() || !PhaseTracker.getWorldInstance(level).onSidedThread()) {
+            return removal.getAsBoolean();
+        }
+        final PhaseContext<@NonNull ?> context = PhaseTracker.getWorldInstance(level).getPhaseContext();
+        if (!context.recordsBlockChanges()) {
+            return removal.getAsBoolean();
+        }
+        final TransactionalCaptureSupplier.Mark mark = context.getTransactor().mark();
+        final boolean removed = removal.getAsBoolean();
+        if (mark.last() instanceof final SpawnEntityTransaction spawn && spawn.entityToSpawn instanceof PrimedTnt) {
+            context.getTransactor().blockChangesSince(mark).forEach(change -> change.turnInto(spawn));
+        }
         return removed;
     }
 
@@ -115,7 +148,8 @@ public abstract class TntBlockMixin extends BlockMixin {
             target = "Lnet/minecraft/world/level/Level;setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)Z"))
     private boolean impl$removeActivated(final Level world, final BlockPos pos, final BlockState state, final int flag) {
         // Called when player manually ignites TNT
-        final boolean removed = !this.primeCancelled && world.setBlock(pos, state, flag);
+        final boolean removed = !this.primeCancelled
+            && TntBlockMixin.impl$removePrimed(world, () -> world.setBlock(pos, state, flag));
         this.primeCancelled = false;
         return removed;
     }

@@ -484,6 +484,10 @@ public abstract class ServerLevelMixin_Tracker extends LevelMixin_Tracker implem
             Sponge.eventManager().post(pre);
 
             if (pre.isCancelled() || entities.isEmpty()) {
+                // The spawn is not logged, but an item that was used up for it has to know that it was cancelled
+                if (current.allowsBulkEntityCaptures()) {
+                    current.getTransactor().keepRefusedSpawn(current, (ServerLevel) (Object) this, entityIn);
+                }
                 cir.setReturnValue(false);
                 return;
             }

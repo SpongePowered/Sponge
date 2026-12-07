@@ -57,6 +57,8 @@ public final class SpawnEntityTransaction extends WorldBasedTransaction<SpawnEnt
 
     public final Entity entityToSpawn;
     final Supplier<SpawnType> deducedSpawnType;
+    // The block changes that the entity was spawned along with and cannot stay without
+    private List<ChangeBlock> causes = List.of();
 
     public SpawnEntityTransaction(
         final Supplier<ServerLevel> worldSupplier, final Entity entityToSpawn,
@@ -65,6 +67,17 @@ public final class SpawnEntityTransaction extends WorldBasedTransaction<SpawnEnt
         super(TransactionTypes.SPAWN_ENTITY.get(), ((org.spongepowered.api.world.server.ServerWorld) worldSupplier.get()).key());
         this.entityToSpawn = entityToSpawn;
         this.deducedSpawnType = deducedSpawnType;
+    }
+
+    /**
+     * Makes this spawn depend on block changes that the same code made, as the fish of a bucket of fish depends on the
+     * water of that bucket. Once a plugin has rolled all of them back, the spawn is cancelled before its event is
+     * thrown.
+     *
+     * @param causes The block changes that the entity cannot stay without
+     */
+    public void dependOn(final List<ChangeBlock> causes) {
+        this.causes = causes;
     }
 
     @Override
@@ -108,6 +121,22 @@ public final class SpawnEntityTransaction extends WorldBasedTransaction<SpawnEnt
             .map(transaction -> ((SpawnEntityTransaction) transaction).entityToSpawn)
             .collect(Collectors.toList());
         return Optional.of(context.createSpawnEvent(parent, collect, currentCause));
+    }
+
+    // Once every block change that the spawn depends on is rolled back, the entity has nothing left to be in. The
+    // entity was added to the world when the spawn was logged, so it is removed again when the spawn is restored.
+    @Override
+    protected boolean cancelIfCauseCancelled() {
+        if (this.cancelled || this.causes.isEmpty()) {
+            return false;
+        }
+        for (final ChangeBlock cause : this.causes) {
+            if (!cause.isCancelled()) {
+                return false;
+            }
+        }
+        this.markCancelled();
+        return true;
     }
 
     @Override
