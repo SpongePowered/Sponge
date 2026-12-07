@@ -38,6 +38,7 @@ import org.spongepowered.common.event.tracking.context.transaction.EffectTransac
 import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
+import org.spongepowered.common.event.tracking.context.transaction.world.SpawnEntityTransaction;
 import org.spongepowered.common.util.Constants;
 import org.spongepowered.common.util.PrettyPrinter;
 import org.spongepowered.common.world.BlockChange;
@@ -62,6 +63,35 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
     // What was in the world when the change was logged, which differs from the original when a platform capture
     // changed the block before, since the original is then the world before the capture
     private final BlockState replacedState;
+    private @Nullable SpawnEntityTransaction entity;
+
+    /**
+     * Ties this change to the spawn of the entity that its block turned into, as the removal of powered TNT is tied to
+     * the primed TNT. The block is in the world once, as itself or as the entity. So this change is cancelled ahead of
+     * its event once a plugin has cancelled the spawn, and the entity is removed again when a plugin rolls this change
+     * back.
+     *
+     * @param entity The spawn of the entity, which was logged ahead of this change
+     */
+    public void turnInto(final SpawnEntityTransaction entity) {
+        this.entity = entity;
+    }
+
+    @Override
+    protected boolean cancelIfCauseCancelled() {
+        if (this.cancelled || this.entity == null || !this.entity.isCancelled()) {
+            return false;
+        }
+        this.markCancelled();
+        return true;
+    }
+
+    @Override
+    protected void cancelDependents() {
+        if (this.entity != null) {
+            this.entity.cancelAfterEvent();
+        }
+    }
 
     /**
      * Adopts this change for a block write that replaced the old state with the new one, which is the write it was
@@ -103,6 +133,15 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
      */
     public void veto() {
         this.vetoed = true;
+    }
+
+    /**
+     * Gets whether this change was vetoed for a platform event that was cancelled, see {@link #veto()}.
+     *
+     * @return True if the change was vetoed
+     */
+    public boolean isVetoed() {
+        return this.vetoed;
     }
 
     /**

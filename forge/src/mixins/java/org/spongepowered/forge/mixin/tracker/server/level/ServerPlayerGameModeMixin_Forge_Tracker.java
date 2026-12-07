@@ -47,10 +47,13 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
+import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.ResultingTransactionBySideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
 import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.PlayerInventoryTransaction;
+
+import java.util.List;
 
 @Mixin(ServerPlayerGameMode.class)
 public abstract class ServerPlayerGameModeMixin_Forge_Tracker {
@@ -91,6 +94,9 @@ public abstract class ServerPlayerGameModeMixin_Forge_Tracker {
      * Runs the item's use before the block's as a side effect of the click, so that what the item changes there are
      * children of the click as well. A plugin that denied the item's use denied this one too, and the click then goes
      * on to the block's use.
+     *
+     * <p>The block changes that the use makes directly and the entities that it spawns directly are kept for the
+     * inventory change of the click, as they are for the item's later use on the block.</p>
      */
     @WrapOperation(
         method = "useItemOn",
@@ -105,15 +111,20 @@ public abstract class ServerPlayerGameModeMixin_Forge_Tracker {
         final UseOnContext useOnContext,
         final Operation<InteractionResult> original,
         @Share(value = "useItem", namespace = "sponge") final LocalRef<Tristate> useItemRef,
-        @Share(value = "context", namespace = "sponge") final LocalRef<PhaseContext<?>> contextRef
+        @Share(value = "context", namespace = "sponge") final LocalRef<PhaseContext<?>> contextRef,
+        @Share(value = "resulting", namespace = "sponge") final LocalRef<List<GameTransaction<?>>> resultingRef
     ) {
         if (useItemRef.get() == Tristate.FALSE) {
             return InteractionResult.PASS;
         }
-        try (final EffectTransactor ignored = contextRef.get().getTransactor().pushEffect(
+        final TransactionalCaptureSupplier transactor = contextRef.get().getTransactor();
+        try (final EffectTransactor ignored = transactor.pushEffect(
             new ResultingTransactionBySideEffect(ProcessingSideEffect.USE_ITEM_AT)
         )) {
-            return original.call(stack, useOnContext);
+            final TransactionalCaptureSupplier.Mark mark = transactor.mark();
+            final InteractionResult result = original.call(stack, useOnContext);
+            resultingRef.get().addAll(transactor.resultingSince(mark));
+            return result;
         }
     }
 }

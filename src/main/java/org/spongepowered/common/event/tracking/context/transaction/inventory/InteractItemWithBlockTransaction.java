@@ -36,9 +36,12 @@ import org.spongepowered.api.event.SpongeEventFactory;
 import org.spongepowered.api.event.block.InteractBlockEvent;
 import org.spongepowered.api.util.Direction;
 import org.spongepowered.api.util.Tristate;
+import org.spongepowered.common.event.tracking.BlockChangeFlagManager;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
+import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.context.transaction.type.TransactionTypes;
+import org.spongepowered.common.util.Constants;
 import org.spongepowered.common.util.PrettyPrinter;
 import org.spongepowered.math.vector.Vector3d;
 
@@ -54,6 +57,9 @@ public class InteractItemWithBlockTransaction extends CompositeTransaction<Inter
     private final Direction direction;
     private final ServerPlayer player;
     private final Tristate originalBlockResult, blockResult, originalItemResult, itemResult;
+    // The block changes that the item of this click grew. The phase of their growth has thrown them already, so they
+    // are not among the children of this click.
+    private List<ChangeBlock> grown = List.of();
 
     public InteractItemWithBlockTransaction(
         final ServerPlayer playerIn, final Vector3d hitVec, final BlockSnapshot snapshot,
@@ -104,9 +110,29 @@ public class InteractItemWithBlockTransaction extends CompositeTransaction<Inter
         return Optional.of(composite);
     }
 
+    /**
+     * Sets the block changes that the item of this click grew, which this click puts back when it is cancelled.
+     *
+     * @param grown The block changes of what the item grew
+     */
+    public void setGrown(final List<ChangeBlock> grown) {
+        this.grown = grown;
+    }
+
+    // A cancelled click undoes what its item grew. The inventory change of the click has put the growth back by now if
+    // it was restored itself. A creative player's click changes no slot, so its inventory change has no event and is
+    // never restored, and the growth is put back here.
     @Override
     public void restore(PhaseContext<@NonNull ?> context, InteractBlockEvent.Secondary.Post event) {
-
+        for (final ChangeBlock change : this.grown) {
+            if (!change.isCancelled()) {
+                change.cancelAfterEvent();
+                change.original.restore(
+                    true,
+                    BlockChangeFlagManager.fromNativeInt(Constants.BlockChangeFlags.FORCED_RESTORE)
+                );
+            }
+        }
     }
 
 }

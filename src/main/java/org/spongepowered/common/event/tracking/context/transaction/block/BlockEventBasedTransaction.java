@@ -149,6 +149,19 @@ abstract class BlockEventBasedTransaction extends WorldBasedTransaction<ChangeBl
         return cancelledAny;
     }
 
+    /**
+     * Cancels this change after its event has been thrown, because a later transaction that it cannot stay without was
+     * cancelled. The transaction of this change in that event is invalidated as well, so that the change is restored
+     * and {@link ChangeBlockEvent.Post} leaves it out.
+     */
+    @Override
+    public final void cancelAfterEvent() {
+        this.markCancelled();
+        if (this.eventTransaction != null) {
+            this.eventTransaction.get().invalidate();
+        }
+    }
+
     @Override
     public void postProcessEvent(final PhaseContext<@NonNull ?> context, final ChangeBlockEvent.All event) {
         for (final BlockTransaction transaction : event.transactions()) {
