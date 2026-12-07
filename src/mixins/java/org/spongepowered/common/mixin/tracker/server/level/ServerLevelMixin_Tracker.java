@@ -24,8 +24,10 @@
  */
 package org.spongepowered.common.mixin.tracker.server.level;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -460,7 +462,7 @@ public abstract class ServerLevelMixin_Tracker extends LevelMixin_Tracker implem
         ),
         cancellable = true
     )
-    private void tracker$throwPreEventAndRecord(final Entity entityIn, final CallbackInfoReturnable<Boolean> cir) {
+    private void tracker$throwPreEvent(final Entity entityIn, final CallbackInfoReturnable<Boolean> cir) {
         if (this.bridge$isFake()) {
             return;
         }
@@ -489,13 +491,41 @@ public abstract class ServerLevelMixin_Tracker extends LevelMixin_Tracker implem
                     current.getTransactor().keepRefusedSpawn(current, (ServerLevel) (Object) this, entityIn);
                 }
                 cir.setReturnValue(false);
-                return;
             }
         }
+    }
 
-        if (current.allowsBulkEntityCaptures()) {
+    /**
+     * Logs the spawn of an entity once the level has taken it. Forge and NeoForge fire their join event inside this
+     * call, and a mod that cancels it keeps the entity out of the level. Such an entity never spawned, so no spawn is
+     * logged and no event is posted for it.
+     *
+     * <p>Nothing is kept for an entity that the level refused, so an item that was used to spawn it stays used, as on
+     * plain Forge and NeoForge. A mod that replaces an entity by cancelling its join and adding another one would leave
+     * the player with the replacement and the item otherwise. Only a spawn that a plugin refused with the pre event
+     * gives the item back.</p>
+     */
+    @ModifyExpressionValue(
+        method = "addEntity(Lnet/minecraft/world/entity/Entity;)Z",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/entity/PersistentEntitySectionManager;addNewEntity(Lnet/minecraft/world/level/entity/EntityAccess;)Z"
+        )
+    )
+    private boolean tracker$recordSpawn(final boolean joined, @Local(argsOnly = true) final Entity entityIn) {
+        if (this.bridge$isFake()) {
+            return joined;
+        }
+        final PhaseTracker tracker = PhaseTracker.getWorldInstance((ServerLevel) (Object) this);
+        if (!tracker.onSidedThread()) {
+            // TODO - async entity spawn logging
+            return joined;
+        }
+        final PhaseContext<@NonNull ?> current = tracker.getPhaseContext();
+        if (joined && current.allowsBulkEntityCaptures()) {
             current.getTransactor().logEntitySpawn(current, this, entityIn);
         }
+        return joined;
     }
 
 }

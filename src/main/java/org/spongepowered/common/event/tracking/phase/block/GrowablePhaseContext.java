@@ -100,6 +100,45 @@ public class GrowablePhaseContext extends PhaseContext<GrowablePhaseContext> {
         return super.buildAndSwitch();
     }
 
+    /**
+     * Gets what this growth is about, so that it can be resumed for the blocks that it grew under a platform capture
+     * once the platform replays them.
+     *
+     * @return What this growth is about
+     */
+    public Deferred defer() {
+        return new Deferred(this.usedItem, this.world, this.blockState, this.pos);
+    }
+
+    /**
+     * What a growth is about: the item that was used on the growing block, if any, and that block. Forge and NeoForge
+     * capture the blocks that bone meal grows inside an item's use, and only run their side effects once their place
+     * event has passed, which is after the phase of the growth has ended. The grown blocks are kept with this until
+     * then, and are logged in a new phase of the same growth.
+     *
+     * @param usedItem The item that was used on the growing block, empty when it grew by itself
+     * @param world The level that the growing block is in
+     * @param blockState The growing block
+     * @param pos The position of the growing block
+     */
+    public record Deferred(ItemStackSnapshot usedItem, Level world, BlockState blockState, BlockPos pos) {
+
+        /**
+         * Enters a new growing phase for the same growth.
+         *
+         * @param tracker The tracker to enter the phase on
+         * @return The context of the phase, which the caller must close
+         */
+        public GrowablePhaseContext resume(final PhaseTracker tracker) {
+            final GrowablePhaseContext context = BlockPhase.State.GROWING.createPhaseContext(tracker)
+                .world(this.world)
+                .block(this.blockState)
+                .pos(this.pos);
+            context.usedItem = this.usedItem;
+            return context.buildAndSwitch();
+        }
+    }
+
     @Override
     protected void reset() {
         super.reset();

@@ -24,137 +24,169 @@
  */
 package org.spongepowered.forge.mixin.tracker.minecraftforge.common;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Share;
-import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
-import net.minecraft.nbt.CompoundTag;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraftforge.common.ForgeHooks;
-import net.minecraftforge.common.util.BlockSnapshot;
-import net.minecraftforge.event.ForgeEventFactory;
 import org.checkerframework.checker.nullness.qual.Nullable;
-import org.objectweb.asm.Opcodes;
-import org.spongepowered.api.world.server.ServerWorld;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.common.bridge.world.level.LevelBridge;
 import org.spongepowered.common.event.tracking.PhaseTracker;
-import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
-import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
-import org.spongepowered.forge.accessor.minecraftforge.common.util.BlockSnapshotAccessor_Forge;
+import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
+import org.spongepowered.common.event.tracking.context.transaction.block.BlockChangeFrame;
+import org.spongepowered.common.event.tracking.context.transaction.block.CaptureReplay;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 
-import java.util.ArrayList;
-import java.util.List;
-
+/**
+ * Logs the blocks that an item places when Forge replays them. Forge captures the block changes of an item's use,
+ * fires its place event for them, and then either restores them or runs their side effects. All of that is left to
+ * Forge, so its event names each block before onPlace has run, a cancelled placement is gone when the hook returns,
+ * and the used stack is handled as on plain Forge. Sponge keeps the blocks from before the capture and logs each change
+ * when Forge replays it, see {@link CaptureReplay}.
+ */
 @Mixin(value = ForgeHooks.class, remap = false)
 public abstract class ForgeHooksMixin_Forge_Tracker {
 
     /**
-     * Leaves Forge's block snapshot capture off while an item is used where Sponge logs block changes, so that the
-     * blocks it places are logged with their side effects as on SpongeVanilla. The place events that Forge fires from
-     * the captured snapshots are fired from the logged changes instead. A capture that is already on, such as a mod's
-     * own, is left to Forge, and so is an item used where Sponge does not log block changes.
+     * Opens the replay for this use of an item, and ends it once Forge has replayed or restored what it captured.
+     *
+     * <p>Forge has no cleanup for a use that throws, so its capture would stay on and take in every later block change
+     * of the level. The capture is put back to what it was before this use, which leaves a capture that a mod runs
+     * around the use on. The snapshots that this use added are taken out of the list, and those of the mod's capture
+     * stay. The blocks stay as the use left them, without their side effects, as Forge leaves the blocks of a use that
+     * fails, and the end of the replay logs them as it does for such a use. The exception goes on to the caller.</p>
      */
-    @WrapOperation(
-        method = "onPlaceItemIntoWorld",
-        at = @At(
-            value = "FIELD",
-            opcode = Opcodes.PUTFIELD,
-            target = "Lnet/minecraft/world/level/Level;captureBlockSnapshots:Z"
-        )
-    )
-    private static void forgeTracker$leaveCaptureOffWhileLogging(
-        final Level level,
-        final boolean capturing,
-        final Operation<Void> original,
-        @Share("logging") final LocalBooleanRef logging
+    @WrapMethod(method = "onPlaceItemIntoWorld")
+    private static InteractionResult forgeTracker$replayCapturedChanges(
+        final UseOnContext context,
+        final Operation<InteractionResult> original,
+        @Share("replay") final LocalRef<CaptureReplay> replayRef
     ) {
-        if (capturing) {
-            logging.set(!level.captureBlockSnapshots
-                && !((LevelBridge) level).bridge$isFake()
-                && PhaseTracker.getWorldInstance(level).onSidedThread()
-                && PhaseTracker.getWorldInstance(level).getPhaseContext().recordsBlockChanges());
-        }
-        if (!logging.get()) {
-            original.call(level, capturing);
+        final Level level = context.getLevel();
+        final CaptureReplay replay = new CaptureReplay(level);
+        replayRef.set(replay);
+        final boolean capturing = level.captureBlockSnapshots;
+        final int captured = level.capturedBlockSnapshots.size();
+        boolean replayed = false;
+        try {
+            final InteractionResult result = original.call(context);
+            replayed = result.consumesAction();
+            return result;
+        } catch (final Throwable thrown) {
+            level.captureBlockSnapshots = capturing;
+            // A nested use that ended inside this one has emptied the list, so it can be shorter than it was
+            if (level.capturedBlockSnapshots.size() > captured) {
+                level.capturedBlockSnapshots.subList(captured, level.capturedBlockSnapshots.size()).clear();
+            }
+            throw thrown;
+        } finally {
+            replay.end(replayed);
         }
     }
 
     /**
-     * Fires Forge's place events for the block changes that the item made directly, as Forge fires them for the
-     * snapshots it captures: a place event for one block and a multi place event for several, with the item in hand
-     * as it was before its use. Cancelling the event gives the item back, as Forge does, and vetoes the changes, which
-     * Sponge then restores along with their side effects.
+     * Lets Forge swap the stack in the player's hand without an inventory change of its own. Forge puts a copy of the
+     * stack from before its use in the hand for its place event, and the used stack back once the event has passed. The
+     * inventory change of the use is logged behind the block changes that resulted from the use, which Forge only
+     * replays after the second swap, so that a plugin that rolls those changes back still gives the item back.
      */
     @WrapOperation(
         method = "onPlaceItemIntoWorld",
         at = @At(
             value = "INVOKE",
-            target = "Lnet/minecraft/world/item/Item;useOn(Lnet/minecraft/world/item/context/UseOnContext;)Lnet/minecraft/world/InteractionResult;"
+            target = "Lnet/minecraft/world/entity/player/Player;setItemInHand(Lnet/minecraft/world/InteractionHand;Lnet/minecraft/world/item/ItemStack;)V"
         )
     )
-    private static InteractionResult forgeTracker$firePlaceEvents(
-        final Item item,
-        final UseOnContext context,
-        final Operation<InteractionResult> original,
-        @Share("logging") final LocalBooleanRef logging
+    private static void forgeTracker$swapHandWithoutInventoryChange(
+        final Player player,
+        final InteractionHand hand,
+        final ItemStack stack,
+        final Operation<Void> original
     ) {
-        if (!logging.get()) {
-            return original.call(item, context);
+        final PhaseTracker tracker = PhaseTracker.getWorldInstance(player.level());
+        if (!tracker.onSidedThread()) {
+            original.call(player, hand, stack);
+            return;
         }
-        final TransactionalCaptureSupplier transactor = PhaseTracker.getWorldInstance(context.getLevel())
-            .getPhaseContext()
-            .getTransactor();
-        final TransactionalCaptureSupplier.Mark mark = transactor.mark();
-        final ItemStack preUse = context.getItemInHand().copy();
-        final InteractionResult result = original.call(item, context);
-        final Level level = context.getLevel();
-        if (!result.consumesAction() || !(level instanceof final ServerWorld world)) {
-            return result;
+        final boolean deferring = tracker.deferEquipmentChanges(true);
+        try {
+            original.call(player, hand, stack);
+        } finally {
+            tracker.deferEquipmentChanges(deferring);
         }
-        final List<ChangeBlock> changes = new ArrayList<>();
-        final List<BlockSnapshot> snapshots = new ArrayList<>();
-        for (final ChangeBlock change : transactor.blockChangesSince(mark)) {
-            // Forge only captures the blocks changed in the level that the item is used in
-            if (!change.original.world().equals(world.key())) {
-                continue;
-            }
-            changes.add(change);
-            snapshots.add(BlockSnapshotAccessor_Forge.invoker$new(
-                level.dimension(),
-                level,
-                change.original.getBlockPos(),
-                change.original.nativeState(),
-                change.original.getCompound().map(CompoundTag::copy).orElse(null),
-                change.getBlockChangeFlag().rawFlag()
-            ));
+    }
+
+    // Logs the change of a captured block right before Forge replays its onPlace, which runs as its side effect
+    @WrapOperation(
+        method = "onPlaceItemIntoWorld",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/block/state/BlockState;onPlace(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Z)V"
+        )
+    )
+    private static void forgeTracker$logReplayedChange(
+        final BlockState state,
+        final Level level,
+        final BlockPos pos,
+        final BlockState oldState,
+        final boolean movedByPiston,
+        final Operation<Void> original,
+        @Share("replay") final LocalRef<CaptureReplay> replayRef,
+        @Share("frame") final LocalRef<@Nullable BlockChangeFrame> frameRef
+    ) {
+        final @Nullable BlockChangeFrame frame = level instanceof final ServerLevel serverLevel
+            ? replayRef.get().change(serverLevel, pos, state)
+            : null;
+        frameRef.set(frame);
+        try (final @Nullable EffectTransactor ignored = frame == null
+            ? null
+            : frame.scope(ProcessingSideEffect.BLOCK_ADDED)) {
+            original.call(state, level, pos, oldState, movedByPiston);
         }
-        if (snapshots.isEmpty()) {
-            return result;
+    }
+
+    // Hands the frame of the replayed change to Level#markAndNotifyBlock, which runs the other side effects
+    @WrapOperation(
+        method = "onPlaceItemIntoWorld",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/Level;markAndNotifyBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/chunk/LevelChunk;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;II)V"
+        )
+    )
+    private static void forgeTracker$handReplayedChangeToNotify(
+        final Level level,
+        final BlockPos pos,
+        final @Nullable LevelChunk chunk,
+        final BlockState oldState,
+        final BlockState newState,
+        final int flags,
+        final int limit,
+        final Operation<Void> original,
+        @Share("frame") final LocalRef<@Nullable BlockChangeFrame> frameRef
+    ) {
+        final @Nullable BlockChangeFrame frame = frameRef.get();
+        if (frame == null) {
+            original.call(level, pos, chunk, oldState, newState, flags, limit);
+            return;
         }
-        final @Nullable Player player = context.getPlayer();
-        final InteractionHand hand = context.getHand();
-        final @Nullable ItemStack postUse = player == null ? null : player.getItemInHand(hand);
-        if (player != null) {
-            player.setItemInHand(hand, preUse);
+        final PhaseTracker tracker = PhaseTracker.getWorldInstance(level);
+        final @Nullable BlockChangeFrame enclosing = tracker.swapNotifyFrame(frame);
+        try {
+            original.call(level, pos, chunk, oldState, newState, flags, limit);
+        } finally {
+            tracker.swapNotifyFrame(enclosing);
         }
-        final boolean cancelled = snapshots.size() > 1
-            ? ForgeEventFactory.onMultiBlockPlace(player, snapshots, context.getClickedFace())
-            : ForgeEventFactory.onBlockPlace(player, snapshots.get(0), context.getClickedFace());
-        if (cancelled) {
-            changes.forEach(ChangeBlock::veto);
-            return InteractionResult.FAIL;
-        }
-        if (player != null) {
-            player.setItemInHand(hand, postUse);
-        }
-        return result;
     }
 }

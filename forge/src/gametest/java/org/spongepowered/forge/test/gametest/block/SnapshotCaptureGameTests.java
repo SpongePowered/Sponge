@@ -72,9 +72,9 @@ import java.util.function.Consumer;
  * How Sponge treats Forge's block snapshot capture. A mod that turns the capture on owns the changes it captures:
  * they fill its list and hold back their side effects as Forge does. Sponge keeps the world from before the capture,
  * so a simulation that the mod restores leaves nothing in Sponge's events, while whatever the mod leaves changed, kept
- * or missed by its restore, is logged from before the capture. Everything else stays tracked. An item used by a player
- * is logged by Sponge as on SpongeVanilla, and Forge's place events are fired from the logged changes, so a cancelled
- * place event restores them.
+ * or missed by its restore, is logged from before the capture. Everything else stays tracked. Forge's own capture
+ * around an item used by a player is left to Forge as well. Sponge logs the placed blocks when Forge replays them, and
+ * a placement that Forge restores for a cancelled place event leaves nothing in Sponge's events.
  *
  * <p>Every test uses the empty 3x3x3 structure. The player stands at its north edge facing south and places onto a
  * floor block below the center.</p>
@@ -417,6 +417,9 @@ public final class SnapshotCaptureGameTests {
         });
     }
 
+    // Forge restores the block of a cancelled place event before the hook around the item's use returns, and Sponge
+    // only logs a captured block once Forge replays it. So the cancelled placement is in none of Sponge's events. The
+    // second placement is let through as the control, and it is the only change that Sponge logs.
     @GameTest
     void cancellingThePlaceEventRestoresTheBlockAndItem(final GameTestHelper helper) {
         helper.setBlock(SnapshotCaptureGameTests.FLOOR, Blocks.SMOOTH_STONE);
@@ -427,14 +430,21 @@ public final class SnapshotCaptureGameTests {
 
         SnapshotCaptureGameTests.placeOnFloor(helper, player);
         events.stop();
+        final boolean restored = helper.getLevel().getBlockState(center).isAir();
+        final int heldAfterTheCancel = player.getMainHandItem().getCount();
+        final List<Change> seenAfterTheCancel = List.copyOf(changes.seen);
+        SnapshotCaptureGameTests.placeOnFloor(helper, player);
 
         helper.assertValueEqual(events.events.size(), 1, "number of place events");
+        helper.assertTrue(restored, "Expected the center to be air once the cancelled placement returned");
+        helper.assertValueEqual(heldAfterTheCancel, 2, "stone left in hand after the cancelled placement");
+        helper.assertValueEqual(seenAfterTheCancel, List.of(), "changes Sponge logged for the cancelled placement");
         helper.succeedWhen(() -> {
-            helper.assertBlockPresent(Blocks.AIR, SnapshotCaptureGameTests.CENTER);
-            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "stone left in hand");
+            helper.assertBlockPresent(Blocks.STONE, SnapshotCaptureGameTests.CENTER);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "stone left in hand");
             helper.assertValueEqual(
                 changes.seen,
-                List.of(new Change(VecHelper.toVector3i(center), false)),
+                List.of(new Change(VecHelper.toVector3i(center), true)),
                 "changes Sponge logged"
             );
             changes.stop();

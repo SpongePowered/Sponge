@@ -266,6 +266,7 @@ public final class PhaseTracker implements CauseStackManager {
     private @Nullable ChangeBlock adoptableChange;
     // The frame of a Level#setBlock call on Forge or NeoForge, from its call to Level#markAndNotifyBlock until bound
     private @Nullable BlockChangeFrame notifyFrame;
+    private boolean deferringEquipmentChanges;
     /*
      * Specifically a Deque because we need to replicate
      * the stack iteration from the bottom of the stack
@@ -432,6 +433,41 @@ public final class PhaseTracker implements CauseStackManager {
         }
         this.adoptableChange = null;
         return change;
+    }
+
+    /**
+     * Sets whether a platform is swapping the stack in a player's hand for the time of its own event, as Forge does
+     * around its place event, and returns what was set before, which the caller must put back with this same method.
+     * Such a swap logs no inventory change of its own, since the hand holds what the item's use left there once the
+     * event has passed, and that change is logged behind the block changes that resulted from the use.
+     *
+     * @param deferring Whether a swap is running, or the previous value to put back
+     * @return The value that was set before
+     */
+    public boolean deferEquipmentChanges(final boolean deferring) {
+        final boolean previous = this.deferringEquipmentChanges;
+        this.deferringEquipmentChanges = deferring;
+        return previous;
+    }
+
+    /**
+     * Gets whether a platform is swapping the stack in a player's hand around its own event, see
+     * {@link #deferEquipmentChanges(boolean)}.
+     *
+     * @return True if a swap is running
+     */
+    public boolean isDeferringEquipmentChanges() {
+        return this.deferringEquipmentChanges;
+    }
+
+    /**
+     * Gets the context of the phase that the given context's phase runs in.
+     *
+     * @param context A context on this tracker's stack
+     * @return The context below it on the stack, or null if it is the lowest one or not on the stack
+     */
+    public @Nullable PhaseContext<?> getEnclosingContext(final PhaseContext<?> context) {
+        return this.stack.peekBelow(context);
     }
 
     // ----------------- SIMPLE GETTERS --------------------------------------

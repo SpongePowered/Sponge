@@ -128,23 +128,6 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
     }
 
     /**
-     * Vetoes this change for a platform event that was cancelled before Sponge's own event is thrown, such as Forge's
-     * block place event. The change is invalid in Sponge's event and restored unless a listener makes it valid again.
-     */
-    public void veto() {
-        this.vetoed = true;
-    }
-
-    /**
-     * Gets whether this change was vetoed for a platform event that was cancelled, see {@link #veto()}.
-     *
-     * @return True if the change was vetoed
-     */
-    public boolean isVetoed() {
-        return this.vetoed;
-    }
-
-    /**
      * Gets whether this change was demoted, since the block write it was logged ahead of did not happen.
      *
      * @return True if the change was demoted

@@ -110,6 +110,10 @@ public abstract class ServerPlayerMixin_Inventory extends PlayerMixin_Inventory 
 
     @Override
     protected void impl$beforeSetItemSlot(final EquipmentSlot param0, final ItemStack param1, final CallbackInfo ci) {
+        // Forge swaps a copy of the used stack into the hand for its place event, which is no inventory change
+        if (PhaseTracker.getWorldInstance(this.shadow$serverLevel()).isDeferringEquipmentChanges()) {
+            return;
+        }
         final PhaseContext<@NonNull ?> context = PhaseTracker.getWorldInstance(this.shadow$serverLevel()).getPhaseContext();
         final TransactionalCaptureSupplier transactor = context.getTransactor();
         final PlayerInventoryTransaction.EventCreator eventCreator = context.getState() instanceof SwapHandItemsState ?
@@ -119,6 +123,9 @@ public abstract class ServerPlayerMixin_Inventory extends PlayerMixin_Inventory 
 
     @Override
     protected void impl$afterSetItemSlot(final EquipmentSlot param0, final ItemStack param1, final CallbackInfo ci) {
+        if (PhaseTracker.getWorldInstance(this.shadow$serverLevel()).isDeferringEquipmentChanges()) {
+            return;
+        }
         try (final EffectTransactor ignored = this.inventory$effectTransactor) {
             this.inventoryMenu.broadcastChanges(); // for capture
         } finally {
