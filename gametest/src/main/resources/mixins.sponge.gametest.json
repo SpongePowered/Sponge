@@ -4,6 +4,7 @@
     "plugin": "org.spongepowered.common.test.gametest.GameTestMixinPlugin",
     "package": "org.spongepowered.common.mixin.gametest",
     "mixins": [
+        "AxeItemMixin_GameTest_ItemUseProbe",
         "BlockBehaviour_BlockStateBaseMixin_GameTest_BlockChangeProbe",
         "BlockMixin_GameTest_BlockChangeProbe",
         "BuiltinTestFunctionsMixin_GameTest",

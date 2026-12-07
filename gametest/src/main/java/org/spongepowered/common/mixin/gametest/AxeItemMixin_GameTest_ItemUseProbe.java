@@ -22,34 +22,30 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-package org.spongepowered.common.event.tracking.context.transaction.effect;
+package org.spongepowered.common.mixin.gametest;
 
 import net.minecraft.world.InteractionResult;
-import org.spongepowered.common.event.tracking.context.transaction.pipeline.InteractionPipeline;
+import net.minecraft.world.item.AxeItem;
+import net.minecraft.world.item.context.UseOnContext;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.common.test.gametest.ItemUseProbe;
 
 /**
- * A player's interaction that an {@link InteractionPipeline} runs as a side effect, so that what the interaction
- * changes is logged as its children.
- *
- * @param <A> The arguments of the interaction
+ * Runs the code of {@link ItemUseProbe} at the head of an axe's use on a block, once, on the server.
  */
-public interface InteractionEffect<A extends InteractionEffect.Args> {
+@Mixin(AxeItem.class)
+public abstract class AxeItemMixin_GameTest_ItemUseProbe {
 
-    /**
-     * Gets the side effect that the interaction runs as.
-     *
-     * @return The label of the side effect
-     */
-    ProcessingSideEffect label();
-
-    /**
-     * Runs the interaction.
-     *
-     * @param pipeline The pipeline that runs the interaction
-     * @param args The arguments of the interaction
-     * @return The result of the interaction
-     */
-    InteractionResult interact(InteractionPipeline<A> pipeline, A args);
-
-    sealed interface Args permits InteractionAtArgs, UseItemOnArgs, UseItemAtArgs, UseItemArgs {}
+    @Inject(method = "useOn", at = @At("HEAD"))
+    private void gameTest$runTestCode(final UseOnContext context, final CallbackInfoReturnable<InteractionResult> cir) {
+        final @Nullable Runnable code = ItemUseProbe.insideAxeUse;
+        if (code != null && !context.getLevel().isClientSide()) {
+            ItemUseProbe.insideAxeUse = null;
+            code.run();
+        }
+    }
 }

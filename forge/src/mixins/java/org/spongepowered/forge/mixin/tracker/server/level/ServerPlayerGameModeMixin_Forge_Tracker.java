@@ -24,14 +24,21 @@
  */
 package org.spongepowered.forge.mixin.tracker.server.level;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerPlayerGameMode;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import org.checkerframework.checker.nullness.qual.NonNull;
+import org.spongepowered.api.util.Tristate;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -77,6 +84,36 @@ public abstract class ServerPlayerGameModeMixin_Forge_Tracker {
             ProcessingSideEffect.INVENTORY))) {
             transactor.logPlayerInventoryChange(this.player, PlayerInventoryTransaction.EventCreator.STANDARD);
             this.player.inventoryMenu.broadcastChanges();
+        }
+    }
+
+    /**
+     * Runs the item's use before the block's as a side effect of the click, so that what the item changes there are
+     * children of the click as well. A plugin that denied the item's use denied this one too, and the click then goes
+     * on to the block's use.
+     */
+    @WrapOperation(
+        method = "useItemOn",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/item/ItemStack;onItemUseFirst(Lnet/minecraft/world/item/context/UseOnContext;)Lnet/minecraft/world/InteractionResult;",
+            remap = false
+        )
+    )
+    private InteractionResult forgeTracker$useItemFirstAsSideEffect(
+        final ItemStack stack,
+        final UseOnContext useOnContext,
+        final Operation<InteractionResult> original,
+        @Share(value = "useItem", namespace = "sponge") final LocalRef<Tristate> useItemRef,
+        @Share(value = "context", namespace = "sponge") final LocalRef<PhaseContext<?>> contextRef
+    ) {
+        if (useItemRef.get() == Tristate.FALSE) {
+            return InteractionResult.PASS;
+        }
+        try (final EffectTransactor ignored = contextRef.get().getTransactor().pushEffect(
+            new ResultingTransactionBySideEffect(ProcessingSideEffect.USE_ITEM_AT)
+        )) {
+            return original.call(stack, useOnContext);
         }
     }
 }

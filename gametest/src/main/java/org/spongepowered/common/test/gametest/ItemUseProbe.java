@@ -22,19 +22,24 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-package org.spongepowered.common.event.tracking.context.transaction.effect;
+package org.spongepowered.common.test.gametest;
 
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.level.ServerPlayerGameMode;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.Level;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
-public record UseItemArgs(
-    Level world,
-    ServerPlayer player,
-    InteractionHand hand,
-    ItemStack copiedStack,
-    ServerPlayerGameMode gameMode
-) implements InteractionEffect.Args {
+/**
+ * The code of a test that runs inside the use of an item on a block, where the code of a mod's own item runs. A test
+ * cannot register an item of its own, so the item use probe mixin runs the code from the head of an axe's use. It then
+ * runs in the phase of the click and inside the platform's hook around the use. The listener of a platform event does
+ * neither, because Sponge runs every such listener in a phase of its own.
+ */
+public final class ItemUseProbe {
+
+    /**
+     * The code that the next use of an axe on a block runs before the axe does anything. It runs once. A test sets it
+     * right before its click and sets it back to null right after the click.
+     */
+    public static @Nullable Runnable insideAxeUse;
+
+    private ItemUseProbe() {
+    }
 }
