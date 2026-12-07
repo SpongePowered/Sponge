@@ -27,6 +27,8 @@ package org.spongepowered.neoforge.test.gametest.player;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
@@ -34,6 +36,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CakeBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
@@ -266,6 +270,141 @@ public final class InteractionEventGameTests {
             GameTestAssertions.assertValueEqual(helper, asked.get(), 2, "number of times the plugin was asked");
             GameTestAssertions.assertValueEqual(helper, breakEvents.get(), 1, "number of BreakEvents");
             helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
+            helper.succeed();
+        });
+    }
+
+    // A claim mod cancels the BreakEvent, and plain NeoForge then breaks nothing. The grass stays, no item lies in the
+    // world and the shears are not worn.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void cancellingTheBreakEventOfAGrassBreakChangesNothing(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.DIRT);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.SHORT_GRASS);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.SHEARS));
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final List<ItemStack> inventory = player.getInventory()
+                .getNonEquipmentItems()
+                .stream()
+                .map(ItemStack::copy)
+                .toList();
+            final AtomicInteger asked = new AtomicInteger();
+            final Consumer<BlockEvent.BreakEvent> claim = event -> {
+                if (event.getPos().equals(center)) {
+                    asked.incrementAndGet();
+                    event.setCanceled(true);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.BreakEvent.class, claim);
+            try {
+                // Grass breaks at once, so the left click that starts breaking it also breaks it
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                NeoForge.EVENT_BUS.unregister(claim);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, asked.get(), 1, "number of BreakEvents");
+            helper.assertBlockPresent(Blocks.SHORT_GRASS, InteractionEventGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getDamageValue(), 0, "shears damage");
+            GameTestAssertions.assertTrue(
+                helper,
+                ItemStack.listMatches(inventory, player.getInventory().getNonEquipmentItems()),
+                "Expected the player's inventory to be as it was before the break"
+            );
+            helper.succeed();
+        });
+    }
+
+    // A claim mod cancels the BreakEvent, and plain NeoForge then breaks nothing. The stone stays, no item lies in the
+    // world and the pickaxe is not worn.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void cancellingTheBreakEventOfAStoneBreakChangesNothing(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_PICKAXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final List<ItemStack> inventory = player.getInventory()
+                .getNonEquipmentItems()
+                .stream()
+                .map(ItemStack::copy)
+                .toList();
+            final AtomicInteger asked = new AtomicInteger();
+            final Consumer<BlockEvent.BreakEvent> claim = event -> {
+                if (event.getPos().equals(center)) {
+                    asked.incrementAndGet();
+                    event.setCanceled(true);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.BreakEvent.class, claim);
+            try {
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                NeoForge.EVENT_BUS.unregister(claim);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, asked.get(), 1, "number of BreakEvents");
+            helper.assertBlockPresent(Blocks.STONE, InteractionEventGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getDamageValue(), 0, "pickaxe damage");
+            GameTestAssertions.assertTrue(
+                helper,
+                ItemStack.listMatches(inventory, player.getInventory().getNonEquipmentItems()),
+                "Expected the player's inventory to be as it was before the break"
+            );
+            helper.succeed();
+        });
+    }
+
+    // A claim mod cancels the BreakEvent, and plain NeoForge then breaks nothing. The chest stays and holds its
+    // diamond, neither of them lies in the world as an item and the axe is not worn.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void cancellingTheBreakEventOfAChestBreakChangesNothing(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.CHEST);
+        helper.getBlockEntity(InteractionEventGameTests.CENTER, ChestBlockEntity.class)
+            .setItem(0, new ItemStack(Items.DIAMOND));
+        final BlockState placed = helper.getBlockState(InteractionEventGameTests.CENTER);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_AXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final List<ItemStack> inventory = player.getInventory()
+                .getNonEquipmentItems()
+                .stream()
+                .map(ItemStack::copy)
+                .toList();
+            final AtomicInteger asked = new AtomicInteger();
+            final Consumer<BlockEvent.BreakEvent> claim = event -> {
+                if (event.getPos().equals(center)) {
+                    asked.incrementAndGet();
+                    event.setCanceled(true);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.BreakEvent.class, claim);
+            try {
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                NeoForge.EVENT_BUS.unregister(claim);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, asked.get(), 1, "number of BreakEvents");
+            GameTestAssertions.assertValueEqual(
+                helper,
+                helper.getBlockState(InteractionEventGameTests.CENTER),
+                placed,
+                "state of the chest"
+            );
+            helper.assertContainerContains(InteractionEventGameTests.CENTER, Items.DIAMOND);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getDamageValue(), 0, "axe damage");
+            GameTestAssertions.assertTrue(
+                helper,
+                ItemStack.listMatches(inventory, player.getInventory().getNonEquipmentItems()),
+                "Expected the player's inventory to be as it was before the break"
+            );
             helper.succeed();
         });
     }
