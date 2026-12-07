@@ -161,7 +161,7 @@ public abstract class ServerCommonPacketListenerImplMixin implements ServerCommo
         if (request.replace()) {
             this.bridge$clearResourcePacks();
         }
-        final Optional<Component> prompt = SpongeAdventure.asVanillaOpt(request.prompt());
+        final Optional<Component> prompt = request.prompt() == null ? Optional.empty() : Optional.of(SpongeAdventure.asVanilla(request.prompt()));
         for (final ResourcePackInfo pack : request.packs()) {
             final ClientboundResourcePackPushPacket packet =
                     new ClientboundResourcePackPushPacket(pack.id(), pack.uri().toASCIIString(), pack.hash(), request.required(), prompt);
