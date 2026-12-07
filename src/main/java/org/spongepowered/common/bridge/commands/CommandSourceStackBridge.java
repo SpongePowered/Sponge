@@ -26,6 +26,7 @@ package org.spongepowered.common.bridge.commands;
 
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.ParseContext;
+import net.minecraft.server.permissions.PermissionSet;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.command.CommandCause;
 import org.spongepowered.api.event.Cause;
@@ -57,4 +58,6 @@ public interface CommandSourceStackBridge {
      * for a function being compiled.
      */
     void bridge$parseContext(@Nullable ParseContext context);
+
+    void bridge$setFallbackPermissions(PermissionSet permissions);
 }

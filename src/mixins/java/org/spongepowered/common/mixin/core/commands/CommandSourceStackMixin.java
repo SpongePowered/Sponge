@@ -119,6 +119,7 @@ public abstract class CommandSourceStackMixin implements CommandSourceStackBridg
     @Nullable private Supplier<String> impl$potentialPermissionNode = null;
     private @Nullable PermissionService impl$permissionService;
     private @Nullable ParseContext impl$parseContext;
+    private PermissionSet impl$fallbackPermissions;
 
     @Inject(method = "<init>(Lnet/minecraft/commands/CommandSource;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec2;Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/server/permissions/PermissionSet;Lnet/minecraft/commands/CommandSourceStack$NamesProvider;Lnet/minecraft/server/MinecraftServer;Lnet/minecraft/world/entity/Entity;ZLnet/minecraft/commands/CommandResultCallback;Lnet/minecraft/commands/arguments/EntityAnchorArgument$Anchor;Lnet/minecraft/commands/CommandSigningContext;Lnet/minecraft/util/TaskChainer;)V",
         at = @At("RETURN"))
@@ -147,11 +148,13 @@ public abstract class CommandSourceStackMixin implements CommandSourceStackBridg
         });
 
         context.get(EventContextKeys.ROTATION).ifPresent(x -> this.rotation = new Vec2((float) x.x(), (float) x.y()));
+        // Checks that Sponge does not answer itself fall back to the subject's permissions.
+        this.impl$fallbackPermissions = permissions;
         context.get(EventContextKeys.SUBJECT).ifPresent(x -> {
             if (x instanceof PlayerAccessor pa) {
-                this.permissions = pa.invoker$permissions();
+                this.impl$fallbackPermissions = pa.invoker$permissions();
             } else if (x instanceof MinecraftServer ms && !ms.isSingleplayer()) {
-                this.permissions = PermissionSet.ALL_PERMISSIONS;
+                this.impl$fallbackPermissions = PermissionSet.ALL_PERMISSIONS;
             }
         });
         this.permissions = (incoming) -> {
@@ -170,7 +173,7 @@ public abstract class CommandSourceStackMixin implements CommandSourceStackBridg
                 }
                 return ((CommandCause) this).hasPermission(perm);
             }
-            return permissions.hasPermission(incoming);
+            return this.impl$fallbackPermissions.hasPermission(incoming);
         };
     }
 
@@ -197,6 +200,21 @@ public abstract class CommandSourceStackMixin implements CommandSourceStackBridg
             commandSourceStackBridge.bridge$setCause(this.impl$cause);
             commandSourceStackBridge.bridge$permissionService(this.impl$permissionService);
             commandSourceStackBridge.bridge$parseContext(this.impl$parseContext);
+        }
+    }
+
+    /*
+     * The constructor gives a copy the subject's permissions when a subject is in the cause, but vanilla asks for
+     * these permissions on purpose, such as when a function runs as a game master. withMaximumPermission also
+     * comes through here.
+     */
+    @Inject(method = "withPermission", at = @At("RETURN"))
+    private void impl$keepRequestedPermissionsOnCopy(
+        final PermissionSet permissions,
+        final CallbackInfoReturnable<CommandSourceStack> cir
+    ) {
+        if (cir.getReturnValue() != (Object) this) {
+            ((CommandSourceStackBridge) cir.getReturnValue()).bridge$setFallbackPermissions(permissions);
         }
     }
 
@@ -410,5 +428,10 @@ public abstract class CommandSourceStackMixin implements CommandSourceStackBridg
             this.suggestRegistryElements(registry, elements, builder, filter);
             return builder.buildFuture();
         }).orElseGet(Suggestions::empty);
+    }
+
+    @Override
+    public void bridge$setFallbackPermissions(final PermissionSet permissions) {
+        this.impl$fallbackPermissions = permissions;
     }
 }
