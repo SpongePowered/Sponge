@@ -8,6 +8,7 @@
   },
   "mixins": [
     "commands.CommandsMixin_Forge",
+    "commands.SuggestionBoxMixin_Forge",
     "minecraftforge.ForgeHooksMixin_Forge",
     "minecraftforge.MinecraftForgeMixin_Forge",
     "minecraftforge.internal.BrandingControlMixin_Forge",

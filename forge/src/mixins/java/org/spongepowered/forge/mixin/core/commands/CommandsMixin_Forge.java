@@ -24,73 +24,63 @@
  */
 package org.spongepowered.forge.mixin.core.commands;
 
-import com.mojang.brigadier.Command;
-import com.mojang.brigadier.suggestion.SuggestionProvider;
-import com.mojang.brigadier.tree.CommandNode;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.brigadier.CommandDispatcher;
+import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.eventbus.api.bus.CancellableEventBus;
 import net.minecraftforge.eventbus.internal.Event;
-import org.spongepowered.api.command.CommandCause;
-import org.spongepowered.api.event.CauseStackManager;
-import org.spongepowered.api.event.EventContextKeys;
-import org.spongepowered.api.service.permission.Subject;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.common.bridge.commands.CommandSourceStackBridge;
 import org.spongepowered.common.bridge.commands.CommandsBridge;
-import org.spongepowered.common.command.manager.SpongeCommandManager;
-import org.spongepowered.common.command.resolver.SpongeSuggestionTreeResolver;
 import org.spongepowered.common.event.tracking.PhaseTracker;
-
-import java.util.IdentityHashMap;
-import java.util.Map;
-import java.util.function.Function;
+import org.spongepowered.common.launch.Launch;
+import org.spongepowered.plugin.PluginContainer;
 
 @Mixin(Commands.class)
 public abstract class CommandsMixin_Forge implements CommandsBridge {
 
-    private SpongeCommandManager impl$commandManager;
-
     // The event fired by Forge is fired in ForgeCommandManager at the appropriate time.
     @Redirect(method = "performCommand",
         at = @At(value = "INVOKE", target = "Lnet/minecraftforge/eventbus/api/bus/CancellableEventBus;post(Lnet/minecraftforge/eventbus/internal/Event;)Z"))
-    private boolean forge$redirectToSpongeCommandManager(CancellableEventBus instance, Event event) {
+    private static boolean forge$redirectToSpongeCommandManager(final CancellableEventBus instance, final Event event) {
         return false;
     }
 
-    @SuppressWarnings("unchecked")
-    @Redirect(method = "sendCommands", at = @At(value = "INVOKE", target = "Lnet/minecraftforge/server/command/CommandHelper;mergeCommandNode(Lcom/mojang/brigadier/tree/CommandNode;Lcom/mojang/brigadier/tree/CommandNode;Ljava/util/Map;Ljava/lang/Object;Lcom/mojang/brigadier/Command;Ljava/util/function/Function;)V"))
-    private <S, T> void impl$addNonBrigSuggestions(
-        final CommandNode<S> rootCommandNode,
-        final CommandNode<T> rootSuggestion,
-        final Map<CommandNode<S>, CommandNode<T>> commandToSuggestion,
-        final S source,
-        final Command<T> execute,
-        final Function<SuggestionProvider<S>, SuggestionProvider<T>> commandToSuggestionFunction,
-        final ServerPlayer player
+    // Commands#<init> registers under a frame naming Minecraft as the owner: mods register their own commands
+    @WrapOperation(method = "registerVanillaCommands", at = @At(value = "INVOKE",
+        target = "Lnet/minecraftforge/event/ForgeEventFactory;onCommandRegister(Lcom/mojang/brigadier/CommandDispatcher;Lnet/minecraft/commands/Commands$CommandSelection;Lnet/minecraft/commands/CommandBuildContext;)V"))
+    private static void forge$registerModCommandsAsMods(
+        final CommandDispatcher<CommandSourceStack> dispatcher,
+        final Commands.CommandSelection selection,
+        final CommandBuildContext context,
+        final Operation<Void> original
     ) {
-        try (final CauseStackManager.StackFrame frame = PhaseTracker.getInstance().pushCauseFrame()) {
-            frame.pushCause(player);
-            frame.addContext(EventContextKeys.SUBJECT, (Subject) player);
-            final CommandCause sourceToUse = ((CommandSourceStackBridge) source).bridge$withCurrentCause();
-
-            // We use this because the redirects should be a 1:1 mapping (which is what this map is for).
-            final IdentityHashMap<CommandNode<CommandSourceStack>, CommandNode<CommandSourceStack>> idMap = new IdentityHashMap(commandToSuggestion);
-            new SpongeSuggestionTreeResolver((CommandSourceStack) sourceToUse, idMap, new IdentityHashMap<>(), this.impl$commandManager)
-                .fillSuggestions((CommandNode<CommandSourceStack>) rootCommandNode, (CommandNode<CommandSourceStack>) rootSuggestion);
-
-            for (final CommandNode<CommandSourceStack> node : this.impl$commandManager.getNonBrigadierSuggestions(sourceToUse)) {
-                rootSuggestion.addChild((CommandNode<T>) node);
-            }
+        // Commands#<init> only pushes that frame once the plugins are loaded, as Bootstrap#validate runs before
+        if (!Launch.instance().pluginManager().isReady()) {
+            original.call(dispatcher, selection, context);
+            return;
+        }
+        final PhaseTracker tracker = PhaseTracker.getInstance();
+        final PluginContainer minecraft = Launch.instance().minecraftPlugin();
+        if (tracker.peekCause() != minecraft) {
+            original.call(dispatcher, selection, context);
+            return;
+        }
+        tracker.popCause();
+        try {
+            original.call(dispatcher, selection, context);
+        } finally {
+            tracker.pushCause(minecraft);
         }
     }
 
-    @Inject(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraftforge/event/ForgeEventFactory;onCommandRegister(Lcom/mojang/brigadier/CommandDispatcher;Lnet/minecraft/commands/Commands$CommandSelection;Lnet/minecraft/commands/CommandBuildContext;)V", unsafe = true))
+    @Inject(method = "<init>", at = @At("RETURN"))
     private void forge$tellDispatcherCommandsAreRegistered(final CallbackInfo ci) {
         this.bridge$endVanillaRegistration();
     }

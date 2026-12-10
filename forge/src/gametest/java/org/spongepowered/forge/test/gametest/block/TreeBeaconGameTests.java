@@ -420,7 +420,7 @@ public final class TreeBeaconGameTests {
                 return;
             }
             final BlockPos pos = log.get().getKey();
-            for (final ItemStack drop : Block.getDrops(log.get().getValue(), level, pos, null)) {
+            for (final ItemStack drop : Block.getDrops(log.get().getValue(), level, pos, null, null, ItemStack.EMPTY)) {
                 Block.popResource(level, this.beaconPos.above(2), drop);
             }
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
