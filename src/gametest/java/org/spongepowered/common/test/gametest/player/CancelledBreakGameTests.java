@@ -32,13 +32,19 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import org.spongepowered.api.Sponge;
+import org.spongepowered.api.block.BlockSnapshot;
 import org.spongepowered.api.block.transaction.BlockTransaction;
+import org.spongepowered.api.event.Cause;
 import org.spongepowered.api.event.EventListener;
 import org.spongepowered.api.event.block.ChangeBlockEvent;
+import org.spongepowered.api.event.block.InteractBlockEvent;
 import org.spongepowered.api.event.entity.SpawnEntityEvent;
+import org.spongepowered.api.event.item.inventory.DropItemEvent;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestAssertions;
 import org.spongepowered.common.test.gametest.GameTestGroup;
@@ -46,7 +52,9 @@ import org.spongepowered.common.test.gametest.SpongeGameTests;
 import org.spongepowered.common.util.VecHelper;
 import org.spongepowered.math.vector.Vector3i;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -54,8 +62,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * block, drops its items and wears the tool. A chest also drops what it holds, and an ore also drops experience. When a
  * plugin cancels the {@link ChangeBlockEvent.All} of the break or invalidates its transaction, the block is back with
  * its contents, none of its drops lie in the world and the tool is as it was, so nothing is duplicated and nothing is
- * lost. Cancelling the {@link ChangeBlockEvent.Pre} stops the break before any of it happens. A plugin that cancels the
- * {@link SpawnEntityEvent} of the drops only takes the drops away, and the break itself stays.
+ * lost. Cancelling the {@link ChangeBlockEvent.Pre} stops the break before any of it happens. The items that the
+ * destroyed block drops are posted as a {@link DropItemEvent.Destruct}, which is a {@link SpawnEntityEvent}. A plugin
+ * that cancels either one only takes the drops away, and the break itself stays. The experience of an ore is no item,
+ * so it is posted as a plain spawn.
  *
  * <p>Every test uses the empty 3x3x3 structure, with the player of {@link Clicks} standing at its north edge facing
  * south, and breaks the block at its center with one left click. Grass breaks at once. The other blocks do not, so the
@@ -70,6 +80,9 @@ public final class CancelledBreakGameTests {
     private static final String EMPTY = "sponge:empty_3x3x3";
     private static final BlockPos FLOOR = new BlockPos(1, 0, 1);
     private static final BlockPos CENTER = CancelledBreakGameTests.FLOOR.above();
+    private static final BlockPos UPPER = CancelledBreakGameTests.CENTER.above();
+    private static final BlockState UPPER_DOOR = Blocks.OAK_DOOR.defaultBlockState()
+        .setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER);
 
     // Vanilla removes the grass, drops it once since it is cut with shears, and wears the shears by one
     @GameTest(structure = CancelledBreakGameTests.EMPTY)
@@ -747,6 +760,144 @@ public final class CancelledBreakGameTests {
                 Sponge.eventManager().unregisterListeners(noDrops);
             }
 
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getDamageValue(), 1, "axe damage");
+            helper.succeed();
+        });
+    }
+
+    // The API documents DropItemEvent.Destruct as the event of the items that the destruction of a block drops. A
+    // plugin that keeps those drops out of the world cancels it, and it is asked once, for the cobblestone. The event
+    // is caused by the broken stone, inside the change of the break and the player's click that started it. The stone
+    // is broken and the pickaxe is worn by one, as after any break, and no cobblestone lies in the world.
+    @GameTest(structure = CancelledBreakGameTests.EMPTY)
+    void cancellingTheDestructDropsOfAStoneBreakKeepsTheBreak(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_PICKAXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        final Vector3i stone = VecHelper.toVector3i(helper.absolutePos(CancelledBreakGameTests.CENTER));
+        helper.runAfterDelay(1, () -> {
+            final List<Cause> causes = new ArrayList<>();
+            final EventListener<DropItemEvent.Destruct> noDrops = event -> {
+                causes.add(event.cause());
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(DropItemEvent.Destruct.class, noDrops);
+            try {
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(noDrops);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, causes.size(), 1, "number of cancelled drop events");
+            GameTestAssertions.assertValueEqual(
+                helper,
+                causes.get(0).first(BlockSnapshot.class).map(BlockSnapshot::position),
+                Optional.of(stone),
+                "position of the block that caused the drop event"
+            );
+            GameTestAssertions.assertTrue(
+                helper,
+                causes.get(0).containsType(ChangeBlockEvent.All.class)
+                    && causes.get(0).containsType(InteractBlockEvent.Primary.Start.class)
+                    && causes.get(0).contains(player),
+                "Expected the drop event to be caused by the change of the break and by the player's click"
+            );
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getDamageValue(), 1, "pickaxe damage");
+            helper.succeed();
+        });
+    }
+
+    // A chest drops itself and what it held when it is destroyed, so a plugin that cancels the drop event of the
+    // destruction takes both away and nothing else. The chest is broken and the axe is worn by one, as after any break.
+    @GameTest(structure = CancelledBreakGameTests.EMPTY)
+    void cancellingTheDestructDropsOfAChestBreakKeepsTheBreak(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.CHEST);
+        helper.getBlockEntity(CancelledBreakGameTests.CENTER, ChestBlockEntity.class)
+            .setItem(0, new ItemStack(Items.DIAMOND));
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_AXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger dropped = new AtomicInteger();
+            final EventListener<DropItemEvent.Destruct> noDrops = event -> {
+                dropped.addAndGet(event.entities().size());
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(DropItemEvent.Destruct.class, noDrops);
+            try {
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(noDrops);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, dropped.get(), 2, "number of items in the drop events");
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getDamageValue(), 1, "axe damage");
+            helper.succeed();
+        });
+    }
+
+    // The experience of a broken ore is no item, so it is no drop of the destruction. A plugin that cancels the drop
+    // event takes the diamond away and leaves the experience, which is posted as a plain spawn.
+    @GameTest(structure = CancelledBreakGameTests.EMPTY)
+    void cancellingTheDestructDropsOfAnOreBreakLeavesItsExperience(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.DIAMOND_ORE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_PICKAXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger dropped = new AtomicInteger();
+            final EventListener<DropItemEvent.Destruct> noDrops = event -> {
+                dropped.addAndGet(event.entities().size());
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(DropItemEvent.Destruct.class, noDrops);
+            try {
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(noDrops);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, dropped.get(), 1, "number of items in the drop events");
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            helper.assertEntityPresent(EntityType.EXPERIENCE_ORB);
+            GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getDamageValue(), 1, "pickaxe damage");
+            helper.succeed();
+        });
+    }
+
+    // The door that the broken lower half drops is a drop of its destruction, so a plugin that cancels the drop event
+    // takes the door away and nothing else. Both halves are gone and the axe is worn by one, as after any break.
+    @GameTest(structure = CancelledBreakGameTests.EMPTY)
+    void cancellingTheDestructDropsOfADoorBreakKeepsTheBreak(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.FLOOR, Blocks.STONE);
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.OAK_DOOR);
+        helper.setBlock(CancelledBreakGameTests.UPPER, CancelledBreakGameTests.UPPER_DOOR);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_AXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger dropped = new AtomicInteger();
+            final EventListener<DropItemEvent.Destruct> noDrops = event -> {
+                dropped.addAndGet(event.entities().size());
+                event.setCancelled(true);
+            };
+            SpongeGameTests.listen(DropItemEvent.Destruct.class, noDrops);
+            try {
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(noDrops);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, dropped.get(), 1, "number of items in the drop events");
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.UPPER);
             helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
             helper.assertEntityNotPresent(EntityType.ITEM);
             GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getDamageValue(), 1, "axe damage");

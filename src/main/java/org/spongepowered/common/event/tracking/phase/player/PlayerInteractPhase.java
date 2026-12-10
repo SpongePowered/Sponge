@@ -27,13 +27,18 @@ package org.spongepowered.common.event.tracking.phase.player;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.SpawnEggItem;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.LevelChunk;
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.block.transaction.BlockTransactionReceipt;
+import org.spongepowered.api.event.Cause;
+import org.spongepowered.api.event.SpongeEventFactory;
 import org.spongepowered.api.event.cause.entity.SpawnType;
 import org.spongepowered.api.event.cause.entity.SpawnTypes;
+import org.spongepowered.api.event.entity.SpawnEntityEvent;
 import org.spongepowered.api.item.inventory.ItemStack;
 import org.spongepowered.api.world.server.ServerWorld;
 import org.spongepowered.common.bridge.world.TrackedWorldBridge;
@@ -44,9 +49,12 @@ import org.spongepowered.common.event.tracking.IPhaseState;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.PooledPhaseState;
 import org.spongepowered.common.event.tracking.TrackingUtil;
+import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
+import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.phase.packet.BasicPacketContext;
 import org.spongepowered.common.world.BlockChange;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 public final class PlayerInteractPhase extends PooledPhaseState<PlayerInteractContext> {
@@ -114,5 +122,22 @@ public final class PlayerInteractPhase extends PooledPhaseState<PlayerInteractCo
             return itemStack.type() instanceof SpawnEggItem ? SpawnTypes.SPAWN_EGG : SpawnTypes.PLACEMENT;
         }
         return super.getSpawnTypeForTransaction(context, entityToSpawn);
+    }
+
+    // A block that is destroyed during the interaction, as the block that a player breaks, drops its items as side
+    // effects of its change, so they are posted as the drops of that destruction. Any other spawn, such as the
+    // experience of a broken ore or an entity that the player's item made, is posted as a plain spawn.
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    @Override
+    public SpawnEntityEvent createSpawnEvent(
+        final PlayerInteractContext context,
+        final @Nullable GameTransaction<@NonNull ?> parent,
+        final List<Entity> collect,
+        final Cause currentCause
+    ) {
+        if (parent instanceof ChangeBlock && collect.stream().allMatch(entity -> entity instanceof ItemEntity)) {
+            return SpongeEventFactory.createDropItemEventDestruct(currentCause, (List) collect);
+        }
+        return super.createSpawnEvent(context, parent, collect, currentCause);
     }
 }
