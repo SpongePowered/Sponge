@@ -31,14 +31,17 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CakeBlock;
 import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
@@ -370,6 +373,95 @@ public final class InteractionEventGameTests {
                 ItemStack.listMatches(inventory, player.getInventory().items),
                 "Expected the player's inventory to be as it was before the break"
             );
+            helper.succeed();
+        });
+    }
+
+    // A claim mod cancels the BreakEvent of a creative player's first break, and plain NeoForge then breaks nothing.
+    // The second break is let through as the control. NeoForge fires one BreakEvent for each break, and a creative
+    // player drops nothing.
+    @GameTest
+    void cancellingTheBreakEventOfACreativeBreakKeepsTheBlock(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        player.setGameMode(GameType.CREATIVE);
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger breakEvents = new AtomicInteger();
+            // Cancels the first BreakEvent of the stone and lets every later one through
+            final Consumer<BlockEvent.BreakEvent> claim = event -> {
+                if (event.getPos().equals(center)) {
+                    if (breakEvents.getAndIncrement() == 0) {
+                        event.setCanceled(true);
+                    }
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.BreakEvent.class, claim);
+            try {
+                // A creative player breaks any block with the click that starts the break
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+                helper.assertValueEqual(breakEvents.get(), 1, "number of BreakEvents of the cancelled break");
+                helper.assertBlockPresent(Blocks.STONE, InteractionEventGameTests.CENTER);
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                NeoForge.EVENT_BUS.unregister(claim);
+            }
+
+            helper.assertValueEqual(breakEvents.get(), 2, "number of BreakEvents");
+            helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            helper.succeed();
+        });
+    }
+
+    // A claim mod cancels the BreakEvent of the first break of a door's lower half, and plain NeoForge then breaks
+    // neither half. NeoForge fires its BreakEvent for the half that the player broke and none for the upper half, which
+    // goes with it. The second break is let through as the control, and it removes both halves and drops one door.
+    @GameTest
+    void cancellingTheBreakEventOfADoorBreakKeepsBothHalves(final GameTestHelper helper) {
+        final BlockPos upperHalf = InteractionEventGameTests.CENTER.above();
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.STONE);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.OAK_DOOR);
+        helper.setBlock(upperHalf, Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_AXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        final BlockPos lower = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final List<BlockPos> breakEvents = new ArrayList<>();
+            // Cancels the first BreakEvent and lets every later one through
+            final Consumer<BlockEvent.BreakEvent> claim = event -> {
+                if (breakEvents.isEmpty()) {
+                    event.setCanceled(true);
+                }
+                breakEvents.add(event.getPos());
+            };
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockEvent.BreakEvent.class, claim);
+            try {
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+                helper.assertValueEqual(
+                    breakEvents,
+                    List.of(lower),
+                    "positions of the BreakEvents of the cancelled break"
+                );
+                helper.assertBlockPresent(Blocks.OAK_DOOR, InteractionEventGameTests.CENTER);
+                helper.assertBlockPresent(Blocks.OAK_DOOR, upperHalf);
+                helper.assertEntityNotPresent(EntityType.ITEM);
+                helper.assertValueEqual(
+                    player.getMainHandItem().getDamageValue(),
+                    0,
+                    "axe damage after the cancelled break"
+                );
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                NeoForge.EVENT_BUS.unregister(claim);
+            }
+
+            helper.assertValueEqual(breakEvents, List.of(lower, lower), "positions of the BreakEvents");
+            helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
+            helper.assertBlockPresent(Blocks.AIR, upperHalf);
+            helper.assertItemEntityCountIs(Items.OAK_DOOR, InteractionEventGameTests.CENTER, 1.0, 1);
+            helper.assertValueEqual(player.getMainHandItem().getDamageValue(), 1, "axe damage");
             helper.succeed();
         });
     }

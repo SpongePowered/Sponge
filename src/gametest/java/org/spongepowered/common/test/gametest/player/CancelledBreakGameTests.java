@@ -24,13 +24,19 @@
  */
 package org.spongepowered.common.test.gametest.player;
 
+import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.game.ClientboundBlockChangedAckPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
@@ -45,6 +51,8 @@ import org.spongepowered.api.event.block.ChangeBlockEvent;
 import org.spongepowered.api.event.block.InteractBlockEvent;
 import org.spongepowered.api.event.entity.SpawnEntityEvent;
 import org.spongepowered.api.event.item.inventory.DropItemEvent;
+import org.spongepowered.common.mixin.gametest.ConnectionAccessor_GameTest;
+import org.spongepowered.common.mixin.gametest.ServerCommonPacketListenerImplAccessor_GameTest;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
 import org.spongepowered.common.test.gametest.SpongeGameTests;
@@ -61,10 +69,21 @@ import java.util.concurrent.atomic.AtomicInteger;
  * block, drops its items and wears the tool. A chest also drops what it holds, and an ore also drops experience. When a
  * plugin cancels the {@link ChangeBlockEvent.All} of the break or invalidates its transaction, the block is back with
  * its contents, none of its drops lie in the world and the tool is as it was, so nothing is duplicated and nothing is
- * lost. Cancelling the {@link ChangeBlockEvent.Pre} stops the break before any of it happens. The items that the
- * destroyed block drops are posted as a {@link DropItemEvent.Destruct}, which is a {@link SpawnEntityEvent}. A plugin
- * that cancels either one only takes the drops away, and the break itself stays. The experience of an ore is no item,
- * so it is posted as a plain spawn.
+ * lost. Cancelling the {@link InteractBlockEvent.Primary.Start} of the click or the {@link ChangeBlockEvent.Pre} of the
+ * break stops the break before any of it happens. The items that the destroyed block drops are posted as a
+ * {@link DropItemEvent.Destruct}, which is a {@link SpawnEntityEvent}. A plugin that cancels either one only takes the
+ * drops away, and the break itself stays. The experience of an ore is no item, so it is posted as a plain spawn.
+ *
+ * <p>A creative player breaks a block another way through vanilla, drops nothing of the block itself and wears no tool,
+ * and the same holds for that break. A door is two blocks, and breaking one half removes the other half as well, so a
+ * cancelled break of a door puts both halves back. A survival player breaks the lower half, which drops the door. Only
+ * a creative player breaks the upper half, because NeoForge asks {@code Player#isCreative()} whether the upper half of
+ * a broken door drops it, and vanilla's mock player always answers that it is creative.</p>
+ *
+ * <p>The client of a player shows a block as broken as soon as it clicks, before the server has answered. Some tests
+ * read what the server sent to the player, to check that the client of a cancelled break is told the truth. A mock
+ * player's connection keeps those packets. The server sends the answer to a click in the next tick of the player's
+ * connection, and nothing ticks the connection of a mock player, so these tests tick it themselves.</p>
  *
  * <p>Every test uses the empty 3x3x3 structure, with the player of {@link Clicks} standing at its north edge facing
  * south, and breaks the block at its center with one left click. Grass breaks at once. The other blocks do not, so the
@@ -157,13 +176,19 @@ public final class CancelledBreakGameTests {
     }
 
     // A protection plugin cancels the change of the break. The grass is back, no item lies in the world and the shears
-    // are not worn.
+    // are not worn. The grass was broken and put back while the click was handled, so the server sends no block for it
+    // then and only answers the click. On that answer the client shows the grass that it kept from before the click,
+    // and the grass reaches it once more with the changes of its chunk in the next tick, which this test does not read.
     @GameTest
     void cancellingTheChangeOfAGrassBreakUndoesIt(final GameTestHelper helper) {
         helper.setBlock(CancelledBreakGameTests.FLOOR, Blocks.DIRT);
         helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.SHORT_GRASS);
         final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.SHEARS));
-        final Vector3i grass = VecHelper.toVector3i(helper.absolutePos(CancelledBreakGameTests.CENTER));
+        final BlockPos center = helper.absolutePos(CancelledBreakGameTests.CENTER);
+        final Vector3i grass = VecHelper.toVector3i(center);
+        final Connection connection = ((ServerCommonPacketListenerImplAccessor_GameTest) player.connection)
+            .gametest$connection();
+        final EmbeddedChannel channel = (EmbeddedChannel) ((ConnectionAccessor_GameTest) connection).gametest$channel();
         helper.runAfterDelay(1, () -> {
             final List<ItemStack> inventory = player.getInventory().items.stream().map(ItemStack::copy).toList();
             final AtomicInteger asked = new AtomicInteger();
@@ -175,12 +200,20 @@ public final class CancelledBreakGameTests {
             };
             SpongeGameTests.listen(ChangeBlockEvent.All.class, protection);
             try {
+                // Forgets what the server sent to the player before the click
+                channel.flushOutbound().outboundMessages().clear();
                 Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+                player.connection.tick();
             } finally {
                 Sponge.eventManager().unregisterListeners(protection);
             }
 
             helper.assertValueEqual(asked.get(), 1, "number of times the plugin was asked");
+            helper.assertValueEqual(
+                CancelledBreakGameTests.toldTheClient(channel, center),
+                List.of("ack 0"),
+                "what the client was told in order"
+            );
             helper.assertBlockPresent(Blocks.SHORT_GRASS, CancelledBreakGameTests.CENTER);
             helper.assertEntityNotPresent(EntityType.ITEM);
             helper.assertValueEqual(player.getMainHandItem().getDamageValue(), 0, "shears damage");
@@ -467,13 +500,18 @@ public final class CancelledBreakGameTests {
     }
 
     // A protection plugin cancels the pre event of the break, so the break never starts. The grass stays, no item lies
-    // in the world and the shears are not worn.
+    // in the world and the shears are not worn. Vanilla answers a break that it refused with the block, so the client
+    // is sent the grass and then the answer to its click.
     @GameTest
     void cancellingThePreOfAGrassBreakChangesNothing(final GameTestHelper helper) {
         helper.setBlock(CancelledBreakGameTests.FLOOR, Blocks.DIRT);
         helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.SHORT_GRASS);
         final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.SHEARS));
-        final Vector3i grass = VecHelper.toVector3i(helper.absolutePos(CancelledBreakGameTests.CENTER));
+        final BlockPos center = helper.absolutePos(CancelledBreakGameTests.CENTER);
+        final Vector3i grass = VecHelper.toVector3i(center);
+        final Connection connection = ((ServerCommonPacketListenerImplAccessor_GameTest) player.connection)
+            .gametest$connection();
+        final EmbeddedChannel channel = (EmbeddedChannel) ((ConnectionAccessor_GameTest) connection).gametest$channel();
         helper.runAfterDelay(1, () -> {
             final List<ItemStack> inventory = player.getInventory().items.stream().map(ItemStack::copy).toList();
             final AtomicInteger asked = new AtomicInteger();
@@ -485,12 +523,20 @@ public final class CancelledBreakGameTests {
             };
             SpongeGameTests.listen(ChangeBlockEvent.Pre.class, protection);
             try {
+                // Forgets what the server sent to the player before the click
+                channel.flushOutbound().outboundMessages().clear();
                 Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+                player.connection.tick();
             } finally {
                 Sponge.eventManager().unregisterListeners(protection);
             }
 
             helper.assertValueEqual(asked.get(), 1, "number of times the plugin was asked");
+            helper.assertValueEqual(
+                CancelledBreakGameTests.toldTheClient(channel, center),
+                List.of("short_grass", "ack 0"),
+                "what the client was told in order"
+            );
             helper.assertBlockPresent(Blocks.SHORT_GRASS, CancelledBreakGameTests.CENTER);
             helper.assertEntityNotPresent(EntityType.ITEM);
             helper.assertValueEqual(player.getMainHandItem().getDamageValue(), 0, "shears damage");
@@ -576,6 +622,65 @@ public final class CancelledBreakGameTests {
                 ItemStack.listMatches(inventory, player.getInventory().items),
                 "Expected the player's inventory to be as it was before the break"
             );
+            helper.succeed();
+        });
+    }
+
+    // A protection plugin cancels the start of the first break, so the click never reaches the game mode. The grass
+    // stays, no item lies in the world and the shears are not worn. The client is sent the grass and then the answer to
+    // its click. The second break is let through as the control, and it breaks the grass.
+    @GameTest
+    void cancellingTheStartOfAGrassBreakChangesNothing(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.FLOOR, Blocks.DIRT);
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.SHORT_GRASS);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.SHEARS));
+        final BlockPos center = helper.absolutePos(CancelledBreakGameTests.CENTER);
+        final Vector3i grass = VecHelper.toVector3i(center);
+        final Connection connection = ((ServerCommonPacketListenerImplAccessor_GameTest) player.connection)
+            .gametest$connection();
+        final EmbeddedChannel channel = (EmbeddedChannel) ((ConnectionAccessor_GameTest) connection).gametest$channel();
+        helper.runAfterDelay(1, () -> {
+            final List<ItemStack> inventory = player.getInventory().items.stream().map(ItemStack::copy).toList();
+            final AtomicInteger asked = new AtomicInteger();
+            // Cancels the first start of a break of the grass and lets every later one through
+            final EventListener<InteractBlockEvent.Primary.Start> protection = event -> {
+                if (event.block().position().equals(grass)) {
+                    if (asked.getAndIncrement() == 0) {
+                        event.setCancelled(true);
+                    }
+                }
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Primary.Start.class, protection);
+            try {
+                // Forgets what the server sent to the player before the click
+                channel.flushOutbound().outboundMessages().clear();
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+                player.connection.tick();
+                helper.assertValueEqual(
+                    CancelledBreakGameTests.toldTheClient(channel, center),
+                    List.of("short_grass", "ack 0"),
+                    "what the client was told in order"
+                );
+                helper.assertBlockPresent(Blocks.SHORT_GRASS, CancelledBreakGameTests.CENTER);
+                helper.assertEntityNotPresent(EntityType.ITEM);
+                helper.assertValueEqual(
+                    player.getMainHandItem().getDamageValue(),
+                    0,
+                    "shears damage after the cancelled break"
+                );
+                helper.assertTrue(
+                    ItemStack.listMatches(inventory, player.getInventory().items),
+                    "Expected the player's inventory to be as it was before the cancelled break"
+                );
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(asked.get(), 2, "number of times the plugin was asked");
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
+            helper.assertItemEntityCountIs(Items.SHORT_GRASS, CancelledBreakGameTests.CENTER, 1.0, 1);
+            helper.assertValueEqual(player.getMainHandItem().getDamageValue(), 1, "shears damage");
             helper.succeed();
         });
     }
@@ -758,6 +863,233 @@ public final class CancelledBreakGameTests {
         });
     }
 
+    // A creative player breaks the chest with the click that starts the break, and drops nothing of the chest itself.
+    // Vanilla still empties the chest into the world as it removes it, so the diamond that it held is dropped.
+    @GameTest
+    void breakingAChestInCreativeDropsOnlyWhatItHeld(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.CHEST);
+        helper.<ChestBlockEntity>getBlockEntity(CancelledBreakGameTests.CENTER)
+            .setItem(0, new ItemStack(Items.DIAMOND));
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        player.setGameMode(GameType.CREATIVE);
+        helper.runAfterDelay(1, () -> {
+            Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
+            helper.assertValueEqual(helper.getEntities(EntityType.ITEM).size(), 1, "number of item entities");
+            helper.assertItemEntityCountIs(Items.DIAMOND, CancelledBreakGameTests.CENTER, 1.0, 1);
+            helper.succeed();
+        });
+    }
+
+    // A protection plugin cancels the pre event of a creative player's break. The chest stays and holds its diamond,
+    // and no item lies in the world. Vanilla answers a creative break that it refused with the block as well, so the
+    // client is sent the chest and then the answer to its click.
+    @GameTest
+    void cancellingThePreOfACreativeChestBreakChangesNothing(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.CHEST);
+        helper.<ChestBlockEntity>getBlockEntity(CancelledBreakGameTests.CENTER)
+            .setItem(0, new ItemStack(Items.DIAMOND));
+        final BlockState placed = helper.getBlockState(CancelledBreakGameTests.CENTER);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        player.setGameMode(GameType.CREATIVE);
+        final BlockPos center = helper.absolutePos(CancelledBreakGameTests.CENTER);
+        final Vector3i chest = VecHelper.toVector3i(center);
+        final Connection connection = ((ServerCommonPacketListenerImplAccessor_GameTest) player.connection)
+            .gametest$connection();
+        final EmbeddedChannel channel = (EmbeddedChannel) ((ConnectionAccessor_GameTest) connection).gametest$channel();
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger asked = new AtomicInteger();
+            final EventListener<ChangeBlockEvent.Pre> protection = event -> {
+                if (event.locations().stream().anyMatch(location -> location.blockPosition().equals(chest))) {
+                    asked.incrementAndGet();
+                    event.setCancelled(true);
+                }
+            };
+            SpongeGameTests.listen(ChangeBlockEvent.Pre.class, protection);
+            try {
+                // Forgets what the server sent to the player before the click
+                channel.flushOutbound().outboundMessages().clear();
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+                player.connection.tick();
+            } finally {
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(asked.get(), 1, "number of times the plugin was asked");
+            helper.assertValueEqual(
+                CancelledBreakGameTests.toldTheClient(channel, center),
+                List.of("chest", "ack 0"),
+                "what the client was told in order"
+            );
+            helper.assertValueEqual(helper.getBlockState(CancelledBreakGameTests.CENTER), placed, "state of the chest");
+            helper.assertContainerContains(CancelledBreakGameTests.CENTER, Items.DIAMOND);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            helper.succeed();
+        });
+    }
+
+    // A protection plugin cancels the change of a creative player's break. The chest is back and holds its diamond, and
+    // the diamond that vanilla emptied out of the chest does not lie in the world.
+    @GameTest
+    void cancellingTheChangeOfACreativeChestBreakUndoesIt(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.CHEST);
+        helper.<ChestBlockEntity>getBlockEntity(CancelledBreakGameTests.CENTER)
+            .setItem(0, new ItemStack(Items.DIAMOND));
+        final BlockState placed = helper.getBlockState(CancelledBreakGameTests.CENTER);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        player.setGameMode(GameType.CREATIVE);
+        final Vector3i chest = VecHelper.toVector3i(helper.absolutePos(CancelledBreakGameTests.CENTER));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger asked = new AtomicInteger();
+            final EventListener<ChangeBlockEvent.All> protection = event -> {
+                if (event.transactions().stream().anyMatch(change -> change.original().position().equals(chest))) {
+                    asked.incrementAndGet();
+                    event.setCancelled(true);
+                }
+            };
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, protection);
+            try {
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(asked.get(), 1, "number of times the plugin was asked");
+            helper.assertValueEqual(helper.getBlockState(CancelledBreakGameTests.CENTER), placed, "state of the chest");
+            helper.assertContainerContains(CancelledBreakGameTests.CENTER, Items.DIAMOND);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the spawn of the drops of a creative player's break takes the diamond away and nothing
+    // else, so the chest is broken and nothing lies in the world
+    @GameTest
+    void cancellingTheDropsOfACreativeChestBreakKeepsTheBreak(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.CHEST);
+        helper.<ChestBlockEntity>getBlockEntity(CancelledBreakGameTests.CENTER)
+            .setItem(0, new ItemStack(Items.DIAMOND));
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        player.setGameMode(GameType.CREATIVE);
+        helper.runAfterDelay(1, () -> {
+            final EventListener<SpawnEntityEvent> noDrops = event -> event.setCancelled(true);
+            SpongeGameTests.listen(SpawnEntityEvent.class, noDrops);
+            try {
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(noDrops);
+            }
+
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            helper.succeed();
+        });
+    }
+
+    // Vanilla removes the lower half of the door that the player broke, and then the upper half, which is no door
+    // without the lower one. The lower half drops the door once, and the axe is worn by one.
+    @GameTest
+    void breakingTheLowerHalfOfADoorRemovesBothHalvesAndDropsTheDoorOnce(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.FLOOR, Blocks.STONE);
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.OAK_DOOR);
+        helper.setBlock(CancelledBreakGameTests.UPPER, CancelledBreakGameTests.UPPER_DOOR);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_AXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        helper.runAfterDelay(1, () -> {
+            Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.UPPER);
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
+            helper.assertValueEqual(helper.getEntities(EntityType.ITEM).size(), 1, "number of item entities");
+            helper.assertItemEntityCountIs(Items.OAK_DOOR, CancelledBreakGameTests.CENTER, 1.0, 1);
+            helper.assertValueEqual(player.getMainHandItem().getDamageValue(), 1, "axe damage");
+            helper.succeed();
+        });
+    }
+
+    // A protection plugin that protects both halves of the door cancels the change of the break. The removal of the
+    // upper half is in the same event as the removal of the lower half that caused it, so the plugin is asked once.
+    // Both halves are back, the door does not lie in the world and the axe is not worn.
+    @GameTest
+    void cancellingTheChangeOfADoorBreakUndoesBothHalves(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.FLOOR, Blocks.STONE);
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.OAK_DOOR);
+        helper.setBlock(CancelledBreakGameTests.UPPER, CancelledBreakGameTests.UPPER_DOOR);
+        final BlockState lower = helper.getBlockState(CancelledBreakGameTests.CENTER);
+        final BlockState upper = helper.getBlockState(CancelledBreakGameTests.UPPER);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_AXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        final List<Vector3i> door = List.of(
+            VecHelper.toVector3i(helper.absolutePos(CancelledBreakGameTests.CENTER)),
+            VecHelper.toVector3i(helper.absolutePos(CancelledBreakGameTests.UPPER))
+        );
+        helper.runAfterDelay(1, () -> {
+            final List<ItemStack> inventory = player.getInventory().items.stream().map(ItemStack::copy).toList();
+            final AtomicInteger asked = new AtomicInteger();
+            final EventListener<ChangeBlockEvent.All> protection = event -> {
+                if (event.transactions().stream().anyMatch(change -> door.contains(change.original().position()))) {
+                    asked.incrementAndGet();
+                    event.setCancelled(true);
+                }
+            };
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, protection);
+            try {
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(asked.get(), 1, "number of times the plugin was asked");
+            helper.assertValueEqual(
+                helper.getBlockState(CancelledBreakGameTests.CENTER),
+                lower,
+                "state of the lower half"
+            );
+            helper.assertValueEqual(
+                helper.getBlockState(CancelledBreakGameTests.UPPER),
+                upper,
+                "state of the upper half"
+            );
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            helper.assertValueEqual(player.getMainHandItem().getDamageValue(), 0, "axe damage");
+            helper.assertTrue(
+                ItemStack.listMatches(inventory, player.getInventory().items),
+                "Expected the player's inventory to be as it was before the break"
+            );
+            helper.succeed();
+        });
+    }
+
+    // A plugin that cancels the spawn of the drops takes the door away and nothing else. Both halves are gone and the
+    // axe is worn by one, as after any break.
+    @GameTest
+    void cancellingTheDropsOfADoorBreakKeepsTheBreak(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.FLOOR, Blocks.STONE);
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.OAK_DOOR);
+        helper.setBlock(CancelledBreakGameTests.UPPER, CancelledBreakGameTests.UPPER_DOOR);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_AXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        helper.runAfterDelay(1, () -> {
+            final EventListener<SpawnEntityEvent> noDrops = event -> event.setCancelled(true);
+            SpongeGameTests.listen(SpawnEntityEvent.class, noDrops);
+            try {
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(noDrops);
+            }
+
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.UPPER);
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            helper.assertValueEqual(player.getMainHandItem().getDamageValue(), 1, "axe damage");
+            helper.succeed();
+        });
+    }
+
     // The door that the broken lower half drops is a drop of its destruction, so a plugin that cancels the drop event
     // takes the door away and nothing else. Both halves are gone and the axe is worn by one, as after any break.
     @GameTest
@@ -788,5 +1120,87 @@ public final class CancelledBreakGameTests {
             helper.assertValueEqual(player.getMainHandItem().getDamageValue(), 1, "axe damage");
             helper.succeed();
         });
+    }
+
+    // A creative player who breaks the upper half of a door has vanilla remove the lower half first, without its drop,
+    // and then the upper half. Nothing lies in the world.
+    @GameTest
+    void breakingADoorInCreativeRemovesBothHalvesAndDropsNothing(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.FLOOR, Blocks.STONE);
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.OAK_DOOR);
+        helper.setBlock(CancelledBreakGameTests.UPPER, CancelledBreakGameTests.UPPER_DOOR);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        player.setGameMode(GameType.CREATIVE);
+        helper.runAfterDelay(1, () -> {
+            Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.UPPER);
+
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.UPPER);
+            helper.assertBlockPresent(Blocks.AIR, CancelledBreakGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            helper.succeed();
+        });
+    }
+
+    // A protection plugin that protects both halves of the door cancels the change of a creative player's break, which
+    // holds the removal of both halves. Both halves are back.
+    @GameTest
+    void cancellingTheChangeOfACreativeDoorBreakUndoesBothHalves(final GameTestHelper helper) {
+        helper.setBlock(CancelledBreakGameTests.FLOOR, Blocks.STONE);
+        helper.setBlock(CancelledBreakGameTests.CENTER, Blocks.OAK_DOOR);
+        helper.setBlock(CancelledBreakGameTests.UPPER, CancelledBreakGameTests.UPPER_DOOR);
+        final BlockState lower = helper.getBlockState(CancelledBreakGameTests.CENTER);
+        final BlockState upper = helper.getBlockState(CancelledBreakGameTests.UPPER);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        player.setGameMode(GameType.CREATIVE);
+        final List<Vector3i> door = List.of(
+            VecHelper.toVector3i(helper.absolutePos(CancelledBreakGameTests.CENTER)),
+            VecHelper.toVector3i(helper.absolutePos(CancelledBreakGameTests.UPPER))
+        );
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger asked = new AtomicInteger();
+            final EventListener<ChangeBlockEvent.All> protection = event -> {
+                if (event.transactions().stream().anyMatch(change -> door.contains(change.original().position()))) {
+                    asked.incrementAndGet();
+                    event.setCancelled(true);
+                }
+            };
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, protection);
+            try {
+                Clicks.leftClickBlock(helper, player, CancelledBreakGameTests.UPPER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(asked.get(), 1, "number of times the plugin was asked");
+            helper.assertValueEqual(
+                helper.getBlockState(CancelledBreakGameTests.CENTER),
+                lower,
+                "state of the lower half"
+            );
+            helper.assertValueEqual(
+                helper.getBlockState(CancelledBreakGameTests.UPPER),
+                upper,
+                "state of the upper half"
+            );
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            helper.succeed();
+        });
+    }
+
+    // Describes what the server has sent to the player since the test last read it, in order: the name of the block
+    // for an update of the block at the given position, and "ack 0" for the answer to the click with the sequence 0
+    private static List<String> toldTheClient(final EmbeddedChannel channel, final BlockPos pos) {
+        // The server holds back what it sends to a player during a tick, so the test lets it out itself
+        channel.flushOutbound();
+        final List<String> told = new ArrayList<>();
+        for (final Object packet : channel.outboundMessages()) {
+            if (packet instanceof final ClientboundBlockUpdatePacket update && update.getPos().equals(pos)) {
+                told.add(BuiltInRegistries.BLOCK.getKey(update.getBlockState().getBlock()).getPath());
+            } else if (packet instanceof final ClientboundBlockChangedAckPacket ack) {
+                told.add("ack " + ack.sequence());
+            }
+        }
+        channel.outboundMessages().clear();
+        return told;
     }
 }

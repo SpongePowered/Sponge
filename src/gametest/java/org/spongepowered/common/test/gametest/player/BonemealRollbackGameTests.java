@@ -39,6 +39,7 @@ import org.spongepowered.api.event.EventListener;
 import org.spongepowered.api.event.block.ChangeBlockEvent;
 import org.spongepowered.api.event.block.InteractBlockEvent;
 import org.spongepowered.api.event.item.inventory.ChangeInventoryEvent;
+import org.spongepowered.api.util.Tristate;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
 import org.spongepowered.common.test.gametest.SpongeGameTests;
@@ -115,6 +116,62 @@ public final class BonemealRollbackGameTests {
             }
 
             helper.assertValueEqual(invalidated.get(), 1, "number of invalidated growth events");
+            helper.assertBlockProperty(BonemealRollbackGameTests.CENTER, CropBlock.AGE, 0);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "bone meal left in hand");
+            helper.succeed();
+        });
+    }
+
+    // A protection plugin cancels the event of what the bone meal grew. Nothing that resulted from the bone meal's use
+    // is left then, so the player gets it back, as after an invalidated growth.
+    @GameTest
+    void cancellingTheGrowthGivesTheBoneMealBack(final GameTestHelper helper) {
+        helper.setBlock(BonemealRollbackGameTests.FLOOR, Blocks.FARMLAND);
+        helper.setBlock(BonemealRollbackGameTests.CENTER, Blocks.WHEAT);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.BONE_MEAL, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger cancelled = new AtomicInteger();
+            final EventListener<ChangeBlockEvent.All> protection = event -> {
+                if (event.context().containsKey(EventContextKeys.GROWTH_ORIGIN)) {
+                    event.setCancelled(true);
+                    cancelled.incrementAndGet();
+                }
+            };
+            SpongeGameTests.listen(ChangeBlockEvent.All.class, protection);
+            try {
+                Clicks.rightClickTopOf(helper, player, BonemealRollbackGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(protection);
+            }
+
+            helper.assertValueEqual(cancelled.get(), 1, "number of cancelled growth events");
+            helper.assertBlockProperty(BonemealRollbackGameTests.CENTER, CropBlock.AGE, 0);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "bone meal left in hand");
+            helper.succeed();
+        });
+    }
+
+    // The plugin denies the item's use, and the wheat has no use of its own, so the click grows nothing and the player
+    // keeps the bone meal
+    @GameTest
+    void deniedItemUseOfBoneMealGrowsNothing(final GameTestHelper helper) {
+        helper.setBlock(BonemealRollbackGameTests.FLOOR, Blocks.FARMLAND);
+        helper.setBlock(BonemealRollbackGameTests.CENTER, Blocks.WHEAT);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.BONE_MEAL, 2));
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger denied = new AtomicInteger();
+            final EventListener<InteractBlockEvent.Secondary.Pre> denial = event -> {
+                event.setUseItemResult(Tristate.FALSE);
+                denied.incrementAndGet();
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Pre.class, denial);
+            try {
+                Clicks.rightClickTopOf(helper, player, BonemealRollbackGameTests.CENTER);
+            } finally {
+                Sponge.eventManager().unregisterListeners(denial);
+            }
+
+            helper.assertValueEqual(denied.get(), 1, "number of clicks the plugin denied");
             helper.assertBlockProperty(BonemealRollbackGameTests.CENTER, CropBlock.AGE, 0);
             helper.assertValueEqual(player.getMainHandItem().getCount(), 2, "bone meal left in hand");
             helper.succeed();
