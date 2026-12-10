@@ -107,7 +107,8 @@ public class AdventureTextComponent implements net.minecraft.network.chat.Compon
     private static @Nullable Locale clientLocale() {
         try {
             return LocaleCache.getLocale(net.minecraft.client.Minecraft.getInstance().options.languageCode);
-        } catch (final NoClassDefFoundError | NullPointerException e) {
+        } catch (final NoClassDefFoundError | RuntimeException e) {
+            // Forge refuses client classes on a dedicated server with a RuntimeException, not a NoClassDefFoundError
             return null;
         }
     }
