@@ -33,6 +33,7 @@ import com.mojang.brigadier.context.ParsedArgument;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.kyori.adventure.text.Component;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.ParseBox;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.CommandEvent;
 import org.spongepowered.api.Game;
@@ -56,6 +57,7 @@ public final class NeoCommandManager extends SpongeCommandManager {
     }
 
     @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
     public CommandResult processCommand(final CommandCause cause, final CommandMapping mapping,
             final String command, final String args)
             throws CommandException {
@@ -80,8 +82,9 @@ public final class NeoCommandManager extends SpongeCommandManager {
             parseResults = new ParseResults<>(contextBuilder, new SpongeStringReader(original), Collections.emptyMap());
         }
 
-        // Relocated from Commands (injection short circuits it there)
-        final CommandEvent event = new CommandEvent(parseResults);
+        // Relocated from Commands (injection short circuits it there). Vanilla's parse results are the
+        // dispatcher's with another type parameter, as SpongeBoxDispatcher hands them out.
+        final CommandEvent event = new CommandEvent(new ParseBox.Result(original, (ParseResults) parseResults));
         if (NeoForge.EVENT_BUS.post(event).isCanceled()) {
             if (event.getException() != null) {
                 Throwables.throwIfUnchecked(event.getException());

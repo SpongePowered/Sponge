@@ -33,6 +33,14 @@ import java.util.Optional;
 public class NeoGeneralHooks implements GeneralHooks {
 
     public ServerStatus createServerStatus(ServerStatus originalStatus, Component description, Optional<ServerStatus.Players> players, Optional<ServerStatus.Version> version, Optional<ServerStatus.Favicon> favicon) {
-        return new ServerStatus(description, players, version, favicon, originalStatus.enforcesSecureChat(), originalStatus.isModded());
+        return new ServerStatus(
+            description,
+            players,
+            version,
+            favicon,
+            originalStatus.enforcesSecureChat(),
+            originalStatus.contact(),
+            originalStatus.isModded()
+        );
     }
 }

@@ -24,13 +24,23 @@
  */
 package org.spongepowered.neoforge.mixin.core.neoforge.registries;
 
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.neoforged.neoforge.registries.RegistryManager;
 import net.neoforged.neoforge.registries.RegistrySnapshot;
+import org.spongepowered.api.Sponge;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.common.entity.SpongeEntityTypes;
+import org.spongepowered.common.launch.Launch;
+import org.spongepowered.common.launch.Lifecycle;
+import org.spongepowered.common.network.channel.SpongeChannelManager;
+import org.spongepowered.common.network.packet.SpongePacketHandler;
 import org.spongepowered.neoforge.accessor.neoforge.registries.RegistrySnapshotAccessor_Neo;
 
 import java.util.Map;
@@ -48,5 +58,41 @@ public class RegistryManagerMixin_Neo {
         for (RegistrySnapshot snapshot : cir.getReturnValue().values()) {
             ((RegistrySnapshotAccessor_Neo) snapshot).accessor$ids().values().removeIf(loc -> loc.getNamespace().equals("sponge"));
         }
+    }
+
+    @Inject(method = "postRegisterEvent", at = @At("TAIL"))
+    private static void neo$registerSpongeTypesLast(
+        final Registry<? extends Registry<?>> rootRegistry,
+        final Identifier registryName,
+        final CallbackInfo ci
+    ) {
+        if (rootRegistry == BuiltInRegistries.REGISTRY && Registries.ENTITY_TYPE.identifier().equals(registryName)) {
+            SpongeEntityTypes.register(BuiltInRegistries.ENTITY_TYPE);
+        }
+    }
+
+    @Inject(method = "postRegisterEvents", at = @At("HEAD"))
+    private void neo$onRegisterEvents(final CallbackInfo ci) {
+        final Lifecycle lifecycle = Launch.instance().lifecycle();
+        lifecycle.callConstructEvent();
+        lifecycle.callRegisterFactoryEvent();
+        lifecycle.callRegisterBuilderEvent();
+        lifecycle.callRegisterChannelEvent();
+        lifecycle.establishGameServices();
+        lifecycle.establishDataKeyListeners();
+
+        SpongePacketHandler.init((SpongeChannelManager) Sponge.channelManager());
+
+        lifecycle.establishDataProviders();
+        lifecycle.callRegisterDataEvent();
+        lifecycle.establishEarlyGlobalRegistries();
+
+        Launch.instance().lifecycle().establishGlobalRegistries();
+    }
+
+    // The registries are frozen by now, as GameData#freezeData had them before
+    @Inject(method = "runPostRegistrationTasks", at = @At("TAIL"))
+    private static void neo$onFreezeData(final CallbackInfo ci) {
+        Launch.instance().lifecycle().endEstablishGlobalRegistries();
     }
 }
