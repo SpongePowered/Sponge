@@ -274,7 +274,6 @@ public final class CommandParameterGameTests {
             Map.entry("vector2d 1 2", new Vector2d(1, 2)),
             Map.entry("maximum -1.5", -1.5),
             Map.entry("sequence first second", 2),
-            Map.entry("world minecraft:overworld", player.level()),
             Map.entry("user " + player.getUUID(), player.getUUID()),
             Map.entry("none", CommandParameterGameTests.NO_VALUE)
         );
@@ -491,6 +490,8 @@ public final class CommandParameterGameTests {
                 ServerLocation.of(ResourceKey.minecraft("overworld"), 1.5, 2.0, 3.25)
             ),
             Map.entry("location minecraft:nowhere 1.5 2 3.25", CommandParameterGameTests.REJECTED),
+            Map.entry("world minecraft:overworld", player.level()),
+            Map.entry("world minecraft:nowhere", CommandParameterGameTests.REJECTED),
             Map.entry("player " + name, named),
             Map.entry("player no_such_player", CommandParameterGameTests.REJECTED),
             Map.entry("entity " + id, player),

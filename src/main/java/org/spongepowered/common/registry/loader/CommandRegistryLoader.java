@@ -197,10 +197,16 @@ public final class CommandRegistryLoader {
             );
             l.add(ResourceKeyedValueParameters.VECTOR3D, k -> ClientNativeArgumentParser.createConverter(k, Vec3Argument.vec3(false),
                     (reader, cause, result) -> VecHelper.toVector3d(result.getPosition((CommandSourceStack) cause))));
-            l.add(ResourceKeyedValueParameters.WORLD, k -> ClientNativeArgumentParser.createConverter(k,
-                    DimensionArgument.dimension(),
-                    (reader, cause, result) -> Sponge.server().worldManager().world((ResourceKey) (Object) result)
-                            .orElseThrow(() -> DimensionArgumentAccessor.accessor$ERROR_INVALID_VALUE().createWithContext(reader, result))
+            l.add(ResourceKeyedValueParameters.WORLD, k -> ClientNativeArgumentParser.createConverter(
+                k,
+                DimensionArgument.dimension(),
+                (reader, cause, result) -> Sponge.server()
+                    .worldManager()
+                    .world((ResourceKey) (Object) result.identifier())
+                    .orElseThrow(() -> DimensionArgumentAccessor.accessor$ERROR_INVALID_VALUE().createWithContext(
+                        reader,
+                        result.identifier()
+                    ))
             ));
         });
     }
