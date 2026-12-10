@@ -31,14 +31,17 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CakeBlock;
 import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraftforge.common.util.Result;
 import net.minecraftforge.event.entity.living.LivingEntityUseItemEvent;
 import net.minecraftforge.event.entity.player.BonemealEvent;
@@ -408,6 +411,107 @@ public final class InteractionEventGameTests {
                 ItemStack.listMatches(inventory, player.getInventory().getNonEquipmentItems()),
                 "Expected the player's inventory to be as it was before the break"
             );
+            helper.succeed();
+        });
+    }
+
+    // A claim mod denies the BreakEvent of a creative player's first break, and plain Forge then breaks nothing. The
+    // second break is let through as the control. Forge fires one BreakEvent for each break, and a creative player
+    // drops nothing.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void denyingTheBreakEventOfACreativeBreakKeepsTheBlock(final GameTestHelper helper) {
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.STONE);
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, ItemStack.EMPTY);
+        player.setGameMode(GameType.CREATIVE);
+        final BlockPos center = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final AtomicInteger breakEvents = new AtomicInteger();
+            // Denies the first BreakEvent of the stone and lets every later one through
+            final Consumer<BlockEvent.BreakEvent> claim = event -> {
+                if (event.getPos().equals(center)) {
+                    if (breakEvents.getAndIncrement() == 0) {
+                        event.setResult(Result.DENY);
+                    }
+                }
+            };
+            final var claimRegistration = BlockEvent.BreakEvent.BUS.addListener(claim);
+            try {
+                // A creative player breaks any block with the click that starts the break
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+                GameTestAssertions.assertValueEqual(
+                    helper,
+                    breakEvents.get(),
+                    1,
+                    "number of BreakEvents of the denied break"
+                );
+                helper.assertBlockPresent(Blocks.STONE, InteractionEventGameTests.CENTER);
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                BlockEvent.BreakEvent.BUS.removeListener(claimRegistration);
+            }
+
+            GameTestAssertions.assertValueEqual(helper, breakEvents.get(), 2, "number of BreakEvents");
+            helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
+            helper.assertEntityNotPresent(EntityType.ITEM);
+            helper.succeed();
+        });
+    }
+
+    // A claim mod denies the BreakEvent of the first break of a door's lower half, and plain Forge then breaks neither
+    // half. Forge fires its BreakEvent for the half that the player broke and none for the upper half, which goes with
+    // it. The second break is let through as the control, and it removes both halves and drops one door.
+    @GameTest(structure = InteractionEventGameTests.EMPTY)
+    void denyingTheBreakEventOfADoorBreakKeepsBothHalves(final GameTestHelper helper) {
+        final BlockPos upperHalf = InteractionEventGameTests.CENTER.above();
+        helper.setBlock(InteractionEventGameTests.FLOOR, Blocks.STONE);
+        helper.setBlock(InteractionEventGameTests.CENTER, Blocks.OAK_DOOR);
+        helper.setBlock(upperHalf, Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_AXE));
+        // The click that starts a break only finishes it for a block that the player breaks at once
+        player.getAttribute(Attributes.BLOCK_BREAK_SPEED).setBaseValue(100.0);
+        final BlockPos lower = helper.absolutePos(InteractionEventGameTests.CENTER);
+        helper.runAfterDelay(1, () -> {
+            final List<BlockPos> breakEvents = new ArrayList<>();
+            // Denies the first BreakEvent and lets every later one through
+            final Consumer<BlockEvent.BreakEvent> claim = event -> {
+                if (breakEvents.isEmpty()) {
+                    event.setResult(Result.DENY);
+                }
+                breakEvents.add(event.getPos());
+            };
+            final var claimRegistration = BlockEvent.BreakEvent.BUS.addListener(claim);
+            try {
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+                GameTestAssertions.assertValueEqual(
+                    helper,
+                    breakEvents,
+                    List.of(lower),
+                    "positions of the BreakEvents of the denied break"
+                );
+                helper.assertBlockPresent(Blocks.OAK_DOOR, InteractionEventGameTests.CENTER);
+                helper.assertBlockPresent(Blocks.OAK_DOOR, upperHalf);
+                helper.assertEntityNotPresent(EntityType.ITEM);
+                GameTestAssertions.assertValueEqual(
+                    helper,
+                    player.getMainHandItem().getDamageValue(),
+                    0,
+                    "axe damage after the denied break"
+                );
+                Clicks.leftClickBlock(helper, player, InteractionEventGameTests.CENTER);
+            } finally {
+                BlockEvent.BreakEvent.BUS.removeListener(claimRegistration);
+            }
+
+            GameTestAssertions.assertValueEqual(
+                helper,
+                breakEvents,
+                List.of(lower, lower),
+                "positions of the BreakEvents"
+            );
+            helper.assertBlockPresent(Blocks.AIR, InteractionEventGameTests.CENTER);
+            helper.assertBlockPresent(Blocks.AIR, upperHalf);
+            helper.assertItemEntityCountIs(Items.OAK_DOOR, InteractionEventGameTests.CENTER, 1.0, 1);
+            GameTestAssertions.assertValueEqual(helper, player.getMainHandItem().getDamageValue(), 1, "axe damage");
             helper.succeed();
         });
     }
