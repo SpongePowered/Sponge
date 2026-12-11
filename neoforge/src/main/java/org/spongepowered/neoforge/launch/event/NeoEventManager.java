@@ -27,8 +27,10 @@ package org.spongepowered.neoforge.launch.event;
 import com.google.inject.Singleton;
 import net.neoforged.bus.api.Event;
 import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.ICancellableEvent;
 import net.neoforged.bus.api.IEventBus;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.spongepowered.api.event.Cancellable;
 import org.spongepowered.common.event.manager.RegisteredListener;
 import org.spongepowered.common.event.manager.SpongeEventManager;
 import org.spongepowered.neoforge.launch.bridge.event.NeoEventBridge_Neo;
@@ -107,6 +109,13 @@ public final class NeoEventManager extends SpongeEventManager implements IEventB
             final org.spongepowered.api.event.@Nullable Event spongeEvent = bridgeEvent.bridge$createSpongeEvent();
             if (spongeEvent != null) {
                 this.postDualBus(spongeEvent, Collections.singleton(event));
+                // NeoForge reads the outcome from its own event, where Forge reads it from what its bus returns. So
+                // the outcome of the Sponge event is set on the event, and a plugin that cancels after the mods counts.
+                if (spongeEvent instanceof final Cancellable cancellable
+                    && event instanceof final ICancellableEvent neoEvent
+                ) {
+                    neoEvent.setCanceled(cancellable.isCancelled());
+                }
                 return event;
             }
         }

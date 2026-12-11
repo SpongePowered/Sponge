@@ -26,7 +26,6 @@ package org.spongepowered.common.mixin.tracker.server.level;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -49,17 +48,17 @@ public abstract class ServerPlayerMixin_Tracker extends PlayerMixin_Tracker {
 
     @Override
     protected @Nullable ItemEntity tracker$throwItemDrop(
-        final LivingEntity instance, final ItemStack droppedItem, final boolean dropAround,
+        final ItemStack droppedItem, final boolean dropAround,
         final boolean traceItem, final Operation<ItemEntity> wrapped
     ) {
         if (droppedItem.isEmpty()) {
             return null;
         }
         if (((PlatformEntityBridge) this).bridge$isFakePlayer()) {
-            return wrapped.call(instance, droppedItem, dropAround, traceItem);
+            return wrapped.call(droppedItem, dropAround, traceItem);
         }
         if (((LevelBridge) this.shadow$level()).bridge$isFake()) {
-            return wrapped.call(instance, droppedItem, dropAround, traceItem);
+            return wrapped.call(droppedItem, dropAround, traceItem);
         }
 
         final double posX1 = this.shadow$getX();
@@ -79,7 +78,7 @@ public abstract class ServerPlayerMixin_Tracker extends PlayerMixin_Tracker {
             if (item == null || item.isEmpty()) {
                 return null;
             }
-            return wrapped.call(instance, item, dropAround, traceItem);
+            return wrapped.call(item, dropAround, traceItem);
         }
     }
 }

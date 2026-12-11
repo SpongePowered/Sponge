@@ -24,8 +24,8 @@
  */
 package org.spongepowered.common.mixin.tracker.world.entity;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.CombatEntry;
 import net.minecraft.world.damagesource.CombatTracker;
@@ -74,21 +74,17 @@ public abstract class LivingEntityMixin_Tracker extends EntityMixin_Tracker {
      * @author gabizou - December 31st, 2021 - 1.16.5
      * @author gabizou - February 8th, 2025 - 25w06a
      *
-     * @reason We wrap the original call to allow for throwing events for the server player instance
+     * @reason We wrap the original call to allow for throwing events for the server player instance. From 26.3 the
+     * death drops of an inventory and of equipment, and the overflow of the give command, are created without a call
+     * to drop, so the creation of the drop is wrapped.
      */
-    @WrapOperation(
-        method = "drop(Lnet/minecraft/world/item/ItemStack;ZLnet/minecraft/util/Prediction;)Lnet/minecraft/world/entity/item/ItemEntity;",
-        at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/world/entity/LivingEntity;createItemStackToDrop(Lnet/minecraft/world/item/ItemStack;ZZ)Lnet/minecraft/world/entity/item/ItemEntity;"
-        )
-    )
+    @WrapMethod(method = "createItemStackToDrop")
     @Nullable
     protected ItemEntity tracker$throwItemDrop(
-        final LivingEntity instance, final ItemStack droppedItem, final boolean dropAround,
+        final ItemStack droppedItem, final boolean dropAround,
         final boolean traceItem, final Operation<ItemEntity> wrapped
     ) {
-        return wrapped.call(instance, droppedItem, dropAround, traceItem);
+        return wrapped.call(droppedItem, dropAround, traceItem);
     }
 
     @Override
