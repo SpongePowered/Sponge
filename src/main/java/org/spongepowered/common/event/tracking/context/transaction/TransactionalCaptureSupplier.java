@@ -28,10 +28,13 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMultimap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.ticks.ScheduledTick;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -49,15 +52,21 @@ import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.TrackingUtil;
 import org.spongepowered.common.event.tracking.context.ICaptureSupplier;
 import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
+import org.spongepowered.common.event.tracking.context.transaction.block.NeighborNotification;
 import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.type.TransactionType;
+import org.spongepowered.common.event.tracking.context.transaction.world.SpawnEntityTransaction;
+import org.spongepowered.common.event.tracking.phase.block.GrowablePhaseContext;
+import org.spongepowered.common.hooks.PlatformHooks;
 import org.spongepowered.common.world.SpongeBlockChangeFlag;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -66,6 +75,7 @@ import java.util.Spliterator;
 import java.util.Spliterators;
 import java.util.StringJoiner;
 import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 
 @SuppressWarnings("rawtypes")
 public final class TransactionalCaptureSupplier implements ICaptureSupplier, TransactionSink, Iterable<GameTransaction<@NonNull ?>> {
@@ -85,8 +95,32 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
     private final Map<Position, ChangeBlock> latestChanges = new HashMap<>();
     // Each position that a platform capture changed, as it was before the capture, until a change logged here takes it
     private final Map<Position, SpongeBlockSnapshot> captureOriginals = new HashMap<>();
+    // The growth that kept the block at a position, when its phase ended while the platform was still capturing
+    private final Map<Position, GrowablePhaseContext.Deferred> captureGrowths = new HashMap<>();
+    // The block ticks scheduled under a platform capture, which stay untracked until the platform's hook has ended it
+    private final List<CapturedTick> captureTicks = new ArrayList<>();
+    // The neighbor notifications delivered under a platform capture, by the position that each was sent from
+    private final Map<Position, CapturedNotifications> captureNotifications = new LinkedHashMap<>();
+    // The side effect that delivering each of those notifications runs in, with its notification, so that a tick that
+    // is scheduled in one is logged under that notification
+    private final Map<ResultingTransactionBySideEffect, GameTransaction<?>> captureDeliveries = new IdentityHashMap<>();
+    // The block changes of the growths that ran inside this phase, each thrown by a phase of its own, until an item's
+    // inventory change takes them as resulting from its use
+    private final List<ChangeBlock> growth = new ArrayList<>();
+    // The entity spawns that were refused before they could be logged, as a plugin refuses one with the pre event. They
+    // are cancelled and never logged.
+    private final List<SpawnEntityTransaction> refusedSpawns = new ArrayList<>();
 
     private record Position(ResourceKey world, BlockPos pos) {}
+
+    // The notification is the kept one that the tick was scheduled under, if it was scheduled under one
+    private record CapturedTick(
+        ServerLevel level,
+        ScheduledTick<?> tick,
+        @Nullable GameTransaction<@NonNull ?> notification
+    ) {}
+
+    private record CapturedNotifications(ServerLevel level, ResultingTransactionBySideEffect sent) {}
 
     public TransactionalCaptureSupplier(final PhaseContext<@NonNull ?> context) {
         this.context = context;
@@ -94,14 +128,18 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
 
 
     /**
-     * Returns {@code true} if there are no captured objects: no transaction is logged, and no block is kept from
-     * before a platform capture, which is still to be logged as a change when the transactions are processed.
+     * Returns {@code true} if there are no captured objects: no transaction is logged, and no block, block tick or
+     * neighbor notification is kept from a platform capture, which is still to be logged or handed on when the
+     * transactions are processed.
      *
      * @return {@code true} if empty
      */
     @Override
     public boolean isEmpty() {
-        return this.head == null && this.captureOriginals.isEmpty();
+        return this.head == null
+            && this.captureOriginals.isEmpty()
+            && this.captureTicks.isEmpty()
+            && this.captureNotifications.isEmpty();
     }
 
     /**
@@ -195,12 +233,13 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
 
     /**
      * Marks the end of what is logged at the current depth, the side effect that is running or the top level, so that
-     * the block changes logged there afterwards can be listed with {@link #blockChangesSince(Mark)}.
+     * the block changes logged there afterwards can be listed with {@link #blockChangesSince(Mark)}, and the entity
+     * spawns with {@link #spawnsSince(Mark)}.
      *
      * @return The mark
      */
     public Mark mark() {
-        return new Mark(this.effect, this.effect == null ? this.tail : this.effect.tail);
+        return new Mark(this.effect, this.effect == null ? this.tail : this.effect.tail, this.refusedSpawns.size());
     }
 
     /**
@@ -229,13 +268,88 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
     }
 
     /**
+     * Lists the entity spawns logged at the depth of the mark since it was made, in the order they were logged. These
+     * are the entities spawned directly by the code that ran since then, as a bucket of fish spawns its fish, without
+     * the entities that the side effects of a block change spawned under it.
+     *
+     * @param mark The mark made before the code ran
+     * @return The entity spawns, empty if the transactions were processed since the mark
+     */
+    public List<SpawnEntityTransaction> spawnsSince(final Mark mark) {
+        final List<SpawnEntityTransaction> spawns = new ArrayList<>();
+        @Nullable GameTransaction<@NonNull ?> pointer;
+        if (mark.last != null) {
+            pointer = mark.last.next;
+        } else {
+            pointer = mark.effect == null ? this.head : mark.effect.head;
+        }
+        while (pointer != null) {
+            if (pointer instanceof final SpawnEntityTransaction spawn) {
+                spawns.add(spawn);
+            }
+            pointer = pointer.next;
+        }
+        return spawns;
+    }
+
+    /**
+     * Lists what the use of an item made directly since the mark was made, its block changes and then its entity
+     * spawns. An entity that is spawned along with block changes cannot stay without them, as the fish of a bucket of
+     * fish cannot stay without the water of that bucket, so each spawn is made to depend on the block changes.
+     *
+     * <p>The spawns that were refused since the mark are listed last. They are cancelled already, so the inventory
+     * change of a use that resulted in nothing but refused spawns is cancelled, see
+     * {@link #keepRefusedSpawn(PhaseContext, ServerLevel, Entity)}.</p>
+     *
+     * @param mark The mark made before the item was used
+     * @return The block changes and the entity spawns, empty if the transactions were processed since the mark
+     */
+    public List<GameTransaction<@NonNull ?>> resultingSince(final Mark mark) {
+        final List<ChangeBlock> changes = this.blockChangesSince(mark);
+        final List<SpawnEntityTransaction> spawns = this.spawnsSince(mark);
+        spawns.forEach(spawn -> spawn.dependOn(changes));
+        final List<GameTransaction<@NonNull ?>> resulting = new ArrayList<>(changes);
+        resulting.addAll(spawns);
+        if (this.refusedSpawns.size() > mark.refusedSpawns) {
+            resulting.addAll(this.refusedSpawns.subList(mark.refusedSpawns, this.refusedSpawns.size()));
+        }
+        return resulting;
+    }
+
+    /**
+     * Keeps an entity spawn that a plugin refused by cancelling its SpawnEntityEvent.Pre. The entity is not added to
+     * the world and no event is thrown for its spawn, so the spawn is not logged. Vanilla uses an item up once the
+     * item has asked for its entity all the same, so the spawn is kept as a cancelled one for the inventory change of
+     * that use, see {@link #resultingSince(Mark)}. The player gets the item back from a use that resulted in nothing
+     * but cancelled spawns, as when a plugin cancels the SpawnEntityEvent of a spawn that was logged.
+     *
+     * @param context The context that the spawn was asked for in
+     * @param level The level that the entity was to be added to
+     * @param entity The entity that was refused
+     */
+    public void keepRefusedSpawn(final PhaseContext<@NonNull ?> context, final ServerLevel level, final Entity entity) {
+        final SpawnEntityTransaction refused = new SpawnEntityTransaction(
+            () -> level,
+            entity,
+            context.getSpawnTypeForTransaction(entity)
+        );
+        refused.markCancelled();
+        this.refusedSpawns.add(refused);
+    }
+
+    /**
      * Where the next transaction at a depth goes: after the last transaction logged at that depth when the mark was
      * made, or at the head of the depth if nothing was logged there yet.
      *
      * @param effect The side effect that was running, or null at the top level
      * @param last The last transaction logged at that depth, if any
+     * @param refusedSpawns The number of entity spawns that had been refused in the context by then
      */
-    public record Mark(@Nullable ResultingTransactionBySideEffect effect, @Nullable GameTransaction<@NonNull ?> last) {}
+    public record Mark(
+        @Nullable ResultingTransactionBySideEffect effect,
+        @Nullable GameTransaction<@NonNull ?> last,
+        int refusedSpawns
+    ) {}
 
     @SuppressWarnings("DeprecatedIsStillUsed")
     @Deprecated
@@ -286,6 +400,12 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
         this.effect = null;
         this.latestChanges.clear();
         this.captureOriginals.clear();
+        this.captureGrowths.clear();
+        this.captureTicks.clear();
+        this.captureNotifications.clear();
+        this.captureDeliveries.clear();
+        this.growth.clear();
+        this.refusedSpawns.clear();
     }
 
     /**
@@ -293,7 +413,9 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
      * Forge's block snapshots or restoring the ones it captured, unless an earlier write under a capture kept it
      * already. Those writes are left to the mod and are not logged, but the first block change logged here at the
      * position afterwards restores to the world before the capture, and a position the capture left changed is logged
-     * when the transactions are processed, so a plugin can still cancel everything the mod did.
+     * when the transactions are processed, so a plugin can still cancel everything the mod did. The platform's own
+     * capture around the use of an item is kept the same way, and logged when the platform replays it, see
+     * CaptureReplay.
      *
      * @param level The level that the block is in
      * @param pos The position of the block
@@ -327,15 +449,246 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
 
     @Override
     public @Nullable SpongeBlockSnapshot takeCaptureOriginal(final ResourceKey world, final BlockPos pos) {
-        return this.captureOriginals.isEmpty() ? null : this.captureOriginals.remove(new Position(world, pos));
+        if (this.captureOriginals.isEmpty()) {
+            return null;
+        }
+        final Position position = new Position(world, pos);
+        this.captureGrowths.remove(position);
+        return this.captureOriginals.remove(position);
     }
 
-    // A position that a platform capture left different from the world before it, which no change logged here took,
-    // such as a capture its mod kept or a restore that missed a block, is logged as a change from before the capture
-    private void logCaptureLeftovers(final PhaseContext<@NonNull ?> context) {
-        for (final SpongeBlockSnapshot original : List.copyOf(this.captureOriginals.values())) {
+    /**
+     * Gets the block that is kept at a position from before a platform capture, and leaves it kept.
+     *
+     * @param world The key of the level that the block is in
+     * @param pos The position of the block
+     * @return The block from before the capture, or null if none is kept there
+     */
+    public @Nullable SpongeBlockSnapshot captureOriginal(final ResourceKey world, final BlockPos pos) {
+        return this.captureOriginals.get(new Position(world, pos));
+    }
+
+    /**
+     * Gets the growth that kept the block at a position, if the phase of that growth ended while the platform was
+     * still capturing, see {@link GrowablePhaseContext.Deferred}.
+     *
+     * @param world The key of the level that the block is in
+     * @param pos The position of the block
+     * @return The growth, or null if no growth kept the block
+     */
+    public GrowablePhaseContext.@Nullable Deferred captureGrowth(final ResourceKey world, final BlockPos pos) {
+        return this.captureGrowths.get(new Position(world, pos));
+    }
+
+    /**
+     * Hands the block that is kept at a position over to the supplier of another context, which then logs the change
+     * at that position from before the capture.
+     *
+     * @param world The key of the level that the block is in
+     * @param pos The position of the block
+     * @param heir The supplier that logs the change
+     */
+    public void handCaptureOriginal(
+        final ResourceKey world,
+        final BlockPos pos,
+        final TransactionalCaptureSupplier heir
+    ) {
+        final @Nullable SpongeBlockSnapshot original = this.takeCaptureOriginal(world, pos);
+        if (original != null) {
+            heir.captureOriginals.putIfAbsent(new Position(world, pos), original);
+        }
+    }
+
+    /**
+     * Keeps a block tick that was scheduled under a platform capture. It stays untracked like the block writes of the
+     * capture, until the platform's hook around an item's use has replayed or restored what it captured, see
+     * {@link #logCaptureTicks(PhaseContext)}.
+     *
+     * @param level The level that the tick was scheduled in
+     * @param tick The scheduled tick
+     */
+    public void keepCaptureTick(final ServerLevel level, final ScheduledTick<?> tick) {
+        this.captureTicks.add(new CapturedTick(level, tick, this.captureDeliveries.get(this.effect)));
+    }
+
+    /**
+     * Logs the block ticks that were scheduled under a platform capture, once the platform has replayed or restored
+     * the capture and the replayed changes have been logged. A tick whose block is gone again never runs, so it is
+     * forgotten. A tick that is left with its block does run, also when the platform restored the block that made a
+     * neighbor schedule it, so it is logged for plugins to see and to cancel. A tick that was scheduled while a kept
+     * neighbor notification was delivered is logged as a child of that notification.
+     *
+     * @param context The context to log the ticks in
+     */
+    public void logCaptureTicks(final PhaseContext<@NonNull ?> context) {
+        final List<CapturedTick> ticks = List.copyOf(this.captureTicks);
+        this.captureTicks.clear();
+        for (final CapturedTick kept : ticks) {
+            final ScheduledTick<?> tick = kept.tick();
+            final boolean runs = tick.type() instanceof final Block block
+                ? kept.level().getBlockState(tick.pos()).is(block)
+                : tick.type() instanceof final Fluid fluid && kept.level().getFluidState(tick.pos()).is(fluid);
+            if (!runs) {
+                continue;
+            }
+            if (kept.notification() == null) {
+                context.associateScheduledTickUpdate(kept.level(), tick);
+                continue;
+            }
+            // The side effect of the delivery is gone if nothing was logged in it, so the tick gets a new one
+            try (final EffectTransactor ignored = this.pushEffect(
+                new ResultingTransactionBySideEffect(ProcessingSideEffect.NOTIFY_NEIGHBOR),
+                kept.notification()
+            )) {
+                this.context.associateScheduledTickUpdate(kept.level(), tick);
+            }
+        }
+    }
+
+    /**
+     * Logs a neighbor notification that is delivered while a platform captures or restores block changes. The change
+     * that the notification is about is not logged then, and it never is when the platform restores the block. So the
+     * notification is kept apart, with what delivering it does as its children. The platform's hook around an item's
+     * use makes it a child of its change once that change is replayed, see
+     * {@link #attachCaptureNotifications(ResourceKey, BlockPos, ChangeBlock)}, and logs what is left of the kept
+     * notifications when it returns, see {@link #logCaptureNotifications(boolean)}.
+     */
+    @Override
+    public EffectTransactor logNeighborNotification(
+        final Supplier<ServerLevel> serverWorldSupplier,
+        final BlockPos immutableFrom,
+        final Block blockIn,
+        final BlockPos immutableTarget,
+        final BlockState targetBlockState,
+        final @Nullable BlockEntity existingTile
+    ) {
+        final ServerLevel level = serverWorldSupplier.get();
+        if (!PlatformHooks.INSTANCE.getWorldHooks().isCapturingBlockSnapshots(level)) {
+            return TransactionSink.super.logNeighborNotification(
+                serverWorldSupplier,
+                immutableFrom,
+                blockIn,
+                immutableTarget,
+                targetBlockState,
+                existingTile
+            );
+        }
+        final GameTransaction<@NonNull ?> notification = new NeighborNotification(
+            serverWorldSupplier,
+            targetBlockState,
+            immutableTarget,
+            blockIn,
+            immutableFrom,
+            existingTile,
+            null
+        ).recordState();
+        final CapturedNotifications kept = this.captureNotifications.computeIfAbsent(
+            new Position(((ServerWorld) level).key(), immutableFrom.immutable()),
+            position -> new CapturedNotifications(
+                level,
+                new ResultingTransactionBySideEffect(ProcessingSideEffect.NOTIFY_NEIGHBOR)
+            )
+        );
+        kept.sent().addChild(this.context, notification);
+        final ResultingTransactionBySideEffect delivery = new ResultingTransactionBySideEffect(
+            ProcessingSideEffect.NOTIFY_NEIGHBOR
+        );
+        this.captureDeliveries.put(delivery, notification);
+        notification.addLast(delivery);
+        final EffectTransactor transactor = new EffectTransactor(delivery, notification, this.effect, this);
+        this.effect = delivery;
+        return transactor;
+    }
+
+    /**
+     * Makes the neighbor notifications that a block sent under a platform capture the children of its change, which is
+     * logged now that the platform replays the block.
+     *
+     * @param world The key of the level that the block is in
+     * @param pos The position of the block
+     * @param change The change that was logged for the block
+     */
+    public void attachCaptureNotifications(final ResourceKey world, final BlockPos pos, final ChangeBlock change) {
+        final @Nullable CapturedNotifications kept = this.captureNotifications.remove(new Position(world, pos));
+        if (kept != null) {
+            change.addLast(kept.sent());
+        }
+    }
+
+    /**
+     * Logs the neighbor notifications that were delivered under a platform capture and that no replayed change took,
+     * at the depth that is running. When the platform did not replay its capture, the blocks that they were about are
+     * gone again or were never reported. Only a notification that left something behind is logged then, such as one
+     * that made its target schedule a tick or spawn an entity, so that a plugin still hears of what stays in the world.
+     *
+     * @param replayed Whether the platform replayed its capture
+     */
+    public void logCaptureNotifications(final boolean replayed) {
+        final List<CapturedNotifications> notifications = List.copyOf(this.captureNotifications.values());
+        this.captureNotifications.clear();
+        this.captureDeliveries.clear();
+        for (final CapturedNotifications kept : notifications) {
+            @Nullable GameTransaction<@NonNull ?> pointer = kept.sent().head;
+            while (pointer != null) {
+                final @Nullable GameTransaction<@NonNull ?> next = pointer.next;
+                pointer.previous = null;
+                pointer.next = null;
+                if (replayed || pointer.hasChildTransactions()) {
+                    this.append(pointer);
+                }
+                pointer = next;
+            }
+        }
+    }
+
+    // Puts a recorded transaction behind what is logged at the depth that is running
+    private void append(final GameTransaction<@NonNull ?> transaction) {
+        if (this.effect != null) {
+            this.effect.addChild(this.context, transaction);
+        } else if (this.tail == null) {
+            this.head = transaction;
+            this.tail = transaction;
+        } else {
+            this.tail.append(transaction);
+            this.tail = transaction;
+        }
+    }
+
+    /**
+     * Logs each position that a platform capture left different from the world before it, which no change logged here
+     * took, such as a capture its mod kept or a restore that missed a block, as a change from before the capture.
+     *
+     * <p>While the platform is still capturing, it is not known yet what the capture leaves behind. The blocks that
+     * were kept here, the ticks that were scheduled here and the neighbor notifications that were delivered here are
+     * handed to the context of the phase around this one then.</p>
+     *
+     * @param context The context that this supplier belongs to
+     */
+    public void logCaptureLeftovers(final PhaseContext<@NonNull ?> context) {
+        final @Nullable PhaseContext<?> enclosing = PhaseTracker.getInstance().getEnclosingContext(context);
+        final @Nullable TransactionalCaptureSupplier heir = enclosing == null || !enclosing.recordsBlockChanges()
+            ? null
+            : enclosing.getTransactor();
+        final GrowablePhaseContext.@Nullable Deferred growth = context instanceof final GrowablePhaseContext growing
+            ? growing.defer()
+            : null;
+        for (final Map.Entry<Position, SpongeBlockSnapshot> kept : Map.copyOf(this.captureOriginals).entrySet()) {
+            final SpongeBlockSnapshot original = kept.getValue();
             final @Nullable ServerLevel level = original.getServerWorld().orElse(null);
             if (level == null) {
+                continue;
+            }
+            if (heir != null && PlatformHooks.INSTANCE.getWorldHooks().isCapturingBlockSnapshots(level)) {
+                // The context around this one keeps its own block if it has one, since that one is from earlier on
+                if (heir.captureOriginals.putIfAbsent(kept.getKey(), original) == null) {
+                    final GrowablePhaseContext.@Nullable Deferred keptIn = this.captureGrowths.getOrDefault(
+                        kept.getKey(),
+                        growth
+                    );
+                    if (keptIn != null) {
+                        heir.captureGrowths.put(kept.getKey(), keptIn);
+                    }
+                }
                 continue;
             }
             final BlockPos pos = original.getBlockPos();
@@ -354,7 +707,42 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
                 level.getChunkAt(pos).getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK)
             );
         }
+        if (heir != null) {
+            for (final CapturedTick kept : this.captureTicks) {
+                if (PlatformHooks.INSTANCE.getWorldHooks().isCapturingBlockSnapshots(kept.level())) {
+                    heir.captureTicks.add(kept);
+                }
+            }
+            // The context around this one keeps its own notifications from a position if it has some
+            this.captureNotifications.entrySet().removeIf(
+                kept -> PlatformHooks.INSTANCE.getWorldHooks().isCapturingBlockSnapshots(kept.getValue().level())
+                    && heir.captureNotifications.putIfAbsent(kept.getKey(), kept.getValue()) == null
+            );
+        }
+        // No hook replays a capture of a mod's own, so nothing says which of its notifications are still about a block.
+        // Only those that left something behind are logged, as for a capture that the platform restored.
+        this.logCaptureNotifications(false);
         this.captureOriginals.clear();
+        this.captureGrowths.clear();
+        this.captureTicks.clear();
+    }
+
+    /**
+     * Keeps the block changes of a growth that ran inside the phase of this supplier. The growth is thrown by a phase
+     * of its own, which ends before the item that was used for it logs its inventory change. That change takes them
+     * from here, see {@link #takeGrowth()}.
+     *
+     * @param grown The block changes that the growth made, as its phase left them
+     */
+    public void keepGrowth(final List<ChangeBlock> grown) {
+        this.growth.addAll(grown);
+    }
+
+    @Override
+    public List<ChangeBlock> takeGrowth() {
+        final List<ChangeBlock> grown = List.copyOf(this.growth);
+        this.growth.clear();
+        return grown;
     }
 
     @Override
@@ -377,8 +765,10 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
         for (final EventByTransaction<@NonNull ?> eventWithTransactions : batched) {
             final Event event = eventWithTransactions.event();
             final boolean parentOrDeciderCancelled = eventWithTransactions.isParentOrDeciderCancelled();
-            // Only a cancellation so far can have cancelled what caused these
-            if (cancelledAny && !parentOrDeciderCancelled) {
+            // What caused these can have been cancelled before this supplier was processed, as a growth that resulted
+            // from an item's use is thrown by a phase of its own, and a spawn that a plugin refused was never logged at
+            // all. So they are asked even when nothing was cancelled here so far.
+            if (!parentOrDeciderCancelled) {
                 eventWithTransactions.transactions().forEach(GameTransaction::cancelIfCauseCancelled);
             }
             if (parentOrDeciderCancelled || eventWithTransactions.transactions().stream().allMatch(transaction -> transaction.cancelled)) {
@@ -400,6 +790,7 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
             for (final GameTransaction<@NonNull ?> transaction : eventWithTransactions.transactions()) {
                 if (transaction.cancelled) {
                     ((GameTransaction) transaction).markEventAsCancelledIfNecessary(eventWithTransactions.event());
+                    transaction.cancelDependents();
                 }
                 if (!transaction.cancelled) {
                     ((GameTransaction) transaction).postProcessEvent(context, event);
@@ -562,6 +953,12 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
     public void reset() {
         this.latestChanges.clear();
         this.captureOriginals.clear();
+        this.captureGrowths.clear();
+        this.captureTicks.clear();
+        this.captureNotifications.clear();
+        this.captureDeliveries.clear();
+        this.growth.clear();
+        this.refusedSpawns.clear();
         if (this.head != null) {
             this.head = null;
             this.tail = null;

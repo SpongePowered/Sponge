@@ -163,7 +163,8 @@ public final class EventRecorder {
         return StructureTemplate.transform(absolute, Mirror.NONE, inverse, origin).subtract(origin);
     }
 
-    private static String apiName(final Event event) {
+    /** Gets the name of the API type that the event was thrown as, such as {@code ChangeBlockEvent.All} */
+    public static String apiName(final Event event) {
         final Class<?> api = event.getClass().getInterfaces()[0];
         return api.getName().substring(api.getPackageName().length() + 1).replace('$', '.');
     }

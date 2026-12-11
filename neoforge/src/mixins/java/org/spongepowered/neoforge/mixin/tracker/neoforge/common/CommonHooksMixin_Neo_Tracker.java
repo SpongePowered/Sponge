@@ -24,137 +24,135 @@
  */
 package org.spongepowered.neoforge.mixin.tracker.neoforge.common;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Share;
-import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.world.InteractionHand;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionResult;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.common.CommonHooks;
-import net.neoforged.neoforge.common.util.BlockSnapshot;
-import net.neoforged.neoforge.event.EventHooks;
 import org.checkerframework.checker.nullness.qual.Nullable;
-import org.objectweb.asm.Opcodes;
-import org.spongepowered.api.world.server.ServerWorld;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.common.bridge.world.level.LevelBridge;
 import org.spongepowered.common.event.tracking.PhaseTracker;
-import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
-import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
-import org.spongepowered.neoforge.accessor.neoforge.common.util.BlockSnapshotAccessor_Neo;
+import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
+import org.spongepowered.common.event.tracking.context.transaction.block.BlockChangeFrame;
+import org.spongepowered.common.event.tracking.context.transaction.block.CaptureReplay;
+import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 
-import java.util.ArrayList;
-import java.util.List;
-
+/**
+ * Logs the blocks that an item places when NeoForge replays them. NeoForge captures the block changes of an item's
+ * use, fires its place event for them, and then either restores them or runs their side effects. All of that is left
+ * to NeoForge, so its event names each block before onPlace has run, a cancelled placement is gone when the hook
+ * returns, and the used stack is handled as on plain NeoForge. Sponge keeps the blocks from before the capture and logs
+ * each change when NeoForge replays it, see {@link CaptureReplay}.
+ */
 @Mixin(CommonHooks.class)
 public abstract class CommonHooksMixin_Neo_Tracker {
 
     /**
-     * Leaves NeoForge's block snapshot capture off while an item is used where Sponge logs block changes, so that the
-     * blocks it places are logged with their side effects as on SpongeVanilla. The place events that NeoForge fires
-     * from the captured snapshots are fired from the logged changes instead. A capture that is already on, such as a
-     * mod's own, is left to NeoForge, and so is an item used where Sponge does not log block changes.
+     * Opens the replay for this use of an item, and ends it once NeoForge has replayed or restored what it captured.
+     *
+     * <p>NeoForge has no cleanup for a use that throws, so its capture would stay on and take in every later block
+     * change of the level. The capture is put back to what it was before this use, which leaves a capture that a mod
+     * runs around the use on. The snapshots that this use added are taken out of the list, and those of the mod's
+     * capture stay. The blocks stay as the use left them, without their side effects, as NeoForge leaves the blocks of
+     * a use that fails, and the end of the replay logs them as it does for such a use. The exception goes on to the
+     * caller.</p>
      */
-    @WrapOperation(
-        method = "onPlaceItemIntoWorld",
-        at = @At(
-            value = "FIELD",
-            opcode = Opcodes.PUTFIELD,
-            target = "Lnet/minecraft/world/level/Level;captureBlockSnapshots:Z"
-        )
-    )
-    private static void neoTracker$leaveCaptureOffWhileLogging(
-        final Level level,
-        final boolean capturing,
-        final Operation<Void> original,
-        @Share("logging") final LocalBooleanRef logging
+    @WrapMethod(method = "onPlaceItemIntoWorld")
+    private static InteractionResult neoTracker$replayCapturedChanges(
+        final UseOnContext context,
+        final Operation<InteractionResult> original,
+        @Share("replay") final LocalRef<CaptureReplay> replayRef
     ) {
-        if (capturing) {
-            logging.set(!level.captureBlockSnapshots
-                && !((LevelBridge) level).bridge$isFake()
-                && PhaseTracker.getWorldInstance(level).onSidedThread()
-                && PhaseTracker.getWorldInstance(level).getPhaseContext().recordsBlockChanges());
-        }
-        if (!logging.get()) {
-            original.call(level, capturing);
+        final Level level = context.getLevel();
+        final CaptureReplay replay = new CaptureReplay(level);
+        replayRef.set(replay);
+        final boolean capturing = level.captureBlockSnapshots;
+        final int captured = level.capturedBlockSnapshots.size();
+        boolean replayed = false;
+        try {
+            final InteractionResult result = original.call(context);
+            replayed = result.consumesAction();
+            return result;
+        } catch (final Throwable thrown) {
+            level.captureBlockSnapshots = capturing;
+            // A nested use that ended inside this one has emptied the list, so it can be shorter than it was
+            if (level.capturedBlockSnapshots.size() > captured) {
+                level.capturedBlockSnapshots.subList(captured, level.capturedBlockSnapshots.size()).clear();
+            }
+            throw thrown;
+        } finally {
+            replay.end(replayed);
         }
     }
 
-    /**
-     * Fires NeoForge's place events for the block changes that the item made directly, as NeoForge fires them for the
-     * snapshots it captures: a place event for one block and a multi place event for several, with the item in hand
-     * as it was before its use. Cancelling the event gives the item back, as NeoForge does, and vetoes the changes,
-     * which Sponge then restores along with their side effects.
-     */
+    // Logs the change of a captured block right before NeoForge replays its onPlace, which runs as its side effect
     @WrapOperation(
         method = "onPlaceItemIntoWorld",
         at = @At(
             value = "INVOKE",
-            target = "Lnet/minecraft/world/item/Item;useOn(Lnet/minecraft/world/item/context/UseOnContext;)Lnet/minecraft/world/InteractionResult;"
+            target = "Lnet/minecraft/world/level/block/state/BlockState;onPlace(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Z)V"
         )
     )
-    private static InteractionResult neoTracker$firePlaceEvents(
-        final Item item,
-        final UseOnContext context,
-        final Operation<InteractionResult> original,
-        @Share("logging") final LocalBooleanRef logging
+    private static void neoTracker$logReplayedChange(
+        final BlockState state,
+        final Level level,
+        final BlockPos pos,
+        final BlockState oldState,
+        final boolean movedByPiston,
+        final Operation<Void> original,
+        @Share("replay") final LocalRef<CaptureReplay> replayRef,
+        @Share("frame") final LocalRef<@Nullable BlockChangeFrame> frameRef
     ) {
-        if (!logging.get()) {
-            return original.call(item, context);
+        final @Nullable BlockChangeFrame frame = level instanceof final ServerLevel serverLevel
+            ? replayRef.get().change(serverLevel, pos, state)
+            : null;
+        frameRef.set(frame);
+        try (final @Nullable EffectTransactor ignored = frame == null
+            ? null
+            : frame.scope(ProcessingSideEffect.BLOCK_ADDED)) {
+            original.call(state, level, pos, oldState, movedByPiston);
         }
-        final TransactionalCaptureSupplier transactor = PhaseTracker.getWorldInstance(context.getLevel())
-            .getPhaseContext()
-            .getTransactor();
-        final TransactionalCaptureSupplier.Mark mark = transactor.mark();
-        final ItemStack preUse = context.getItemInHand().copy();
-        final InteractionResult result = original.call(item, context);
-        final Level level = context.getLevel();
-        if (!result.consumesAction() || !(level instanceof final ServerWorld world)) {
-            return result;
+    }
+
+    // Hands the frame of the replayed change to Level#markAndNotifyBlock, which runs the other side effects
+    @WrapOperation(
+        method = "onPlaceItemIntoWorld",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/Level;markAndNotifyBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/chunk/LevelChunk;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;II)V"
+        )
+    )
+    private static void neoTracker$handReplayedChangeToNotify(
+        final Level level,
+        final BlockPos pos,
+        final @Nullable LevelChunk chunk,
+        final BlockState oldState,
+        final BlockState newState,
+        final int flags,
+        final int limit,
+        final Operation<Void> original,
+        @Share("frame") final LocalRef<@Nullable BlockChangeFrame> frameRef
+    ) {
+        final @Nullable BlockChangeFrame frame = frameRef.get();
+        if (frame == null) {
+            original.call(level, pos, chunk, oldState, newState, flags, limit);
+            return;
         }
-        final List<ChangeBlock> changes = new ArrayList<>();
-        final List<BlockSnapshot> snapshots = new ArrayList<>();
-        for (final ChangeBlock change : transactor.blockChangesSince(mark)) {
-            // NeoForge only captures the blocks changed in the level that the item is used in
-            if (!change.original.world().equals(world.key())) {
-                continue;
-            }
-            changes.add(change);
-            snapshots.add(BlockSnapshotAccessor_Neo.invoker$new(
-                level.dimension(),
-                level,
-                change.original.getBlockPos(),
-                change.original.nativeState(),
-                change.original.getCompound().map(CompoundTag::copy).orElse(null),
-                change.getBlockChangeFlag().rawFlag()
-            ));
+        final PhaseTracker tracker = PhaseTracker.getWorldInstance(level);
+        final @Nullable BlockChangeFrame enclosing = tracker.swapNotifyFrame(frame);
+        try {
+            original.call(level, pos, chunk, oldState, newState, flags, limit);
+        } finally {
+            tracker.swapNotifyFrame(enclosing);
         }
-        if (snapshots.isEmpty()) {
-            return result;
-        }
-        final @Nullable Player player = context.getPlayer();
-        final InteractionHand hand = context.getHand();
-        final @Nullable ItemStack postUse = player == null ? null : player.getItemInHand(hand);
-        if (player != null) {
-            player.setItemInHand(hand, preUse);
-        }
-        final boolean cancelled = snapshots.size() > 1
-            ? EventHooks.onMultiBlockPlace(player, snapshots, context.getClickedFace())
-            : EventHooks.onBlockPlace(player, snapshots.get(0), context.getClickedFace());
-        if (cancelled) {
-            changes.forEach(ChangeBlock::veto);
-            return InteractionResult.FAIL;
-        }
-        if (player != null) {
-            player.setItemInHand(hand, postUse);
-        }
-        return result;
     }
 }

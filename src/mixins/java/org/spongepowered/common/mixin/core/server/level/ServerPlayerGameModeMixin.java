@@ -37,14 +37,20 @@ import net.minecraft.world.item.ItemStack;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.block.BlockSnapshot;
 import org.spongepowered.api.event.CauseStackManager;
+import org.spongepowered.api.event.EventContextKeys;
+import org.spongepowered.api.event.block.ChangeBlockEvent;
 import org.spongepowered.api.event.block.InteractBlockEvent;
+import org.spongepowered.api.world.server.ServerWorld;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.common.bridge.server.level.ServerLevelBridge;
 import org.spongepowered.common.bridge.server.level.ServerPlayerGameModeBridge;
+import org.spongepowered.common.bridge.world.level.LevelBridge;
+import org.spongepowered.common.event.ShouldFire;
 import org.spongepowered.common.event.SpongeCommonEventFactory;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.util.VecHelper;
@@ -121,6 +127,23 @@ public abstract class ServerPlayerGameModeMixin implements ServerPlayerGameModeB
                 snapshot, this.impl$blockBreakActionDirection);
             if (event.isCancelled()) {
                 return false;
+            }
+            // We ask plugins about the break before anything changes, and before Forge or NeoForge post their own
+            // BreakEvent, so that a plugin can stop the break ahead of any mod. Nothing has changed when the event is
+            // cancelled, so we return false as vanilla does for a break it refuses. The caller that answers the
+            // player's click then sends the block back to the client.
+            if (!((LevelBridge) this.level).bridge$isFake() && ShouldFire.CHANGE_BLOCK_EVENT_PRE) {
+                try (final CauseStackManager.StackFrame breakFrame = tracker.pushCauseFrame()) {
+                    breakFrame.addContext(EventContextKeys.PLAYER_BREAK, (ServerWorld) this.level);
+                    final ChangeBlockEvent.Pre pre = SpongeCommonEventFactory.callChangeBlockEventPre(
+                        (ServerLevelBridge) this.level,
+                        $$0,
+                        this.player
+                    );
+                    if (pre.isCancelled()) {
+                        return false;
+                    }
+                }
             }
             frame.pushCause(event);
             return original.call($$0);

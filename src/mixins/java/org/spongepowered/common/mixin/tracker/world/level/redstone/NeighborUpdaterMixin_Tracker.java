@@ -42,7 +42,6 @@ import org.spongepowered.common.entity.PlayerTracker;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.transaction.EffectTransactor;
-import org.spongepowered.common.hooks.PlatformHooks;
 import org.spongepowered.common.world.volume.VolumeStreamUtils;
 
 import java.util.function.Supplier;
@@ -73,8 +72,9 @@ public interface NeighborUpdaterMixin_Tracker {
         // Vanilla no longer passes where the update came from; the queued update that knows records it on the context
         final BlockPos fromPos = peek.takeNeighborUpdateSource(targetPos);
         // A context that logs no block changes has nothing to log the notification into, and the empty context throws.
-        // A change that a mod captures or restores belongs to the mod, so we leave its notifications untracked.
-        if (!peek.recordsBlockChanges() || PlatformHooks.INSTANCE.getWorldHooks().isCapturingBlockSnapshots(level)) {
+        // A notification that is delivered while a platform captures or restores really happens in the world, so it is
+        // logged as well. The transactor keeps it apart until it is known whether its block stays.
+        if (!peek.recordsBlockChanges()) {
             original.call(targetState, level, targetPos, fromBlock, orientation, movement);
             return;
         }
