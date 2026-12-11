@@ -74,7 +74,6 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
     @Shadow public abstract LevelChunk shadow$getChunkAt(BlockPos pos);
     @Shadow @Nullable public abstract BlockEntity shadow$getBlockEntity(BlockPos pos);
     @Shadow public abstract BlockState shadow$getBlockState(BlockPos pos);
-    @Shadow public abstract boolean shadow$isDebug();
     @Shadow public abstract FluidState shadow$getFluidState(BlockPos p_204610_1_);
     // @formatter:on
 
@@ -110,9 +109,9 @@ public abstract class LevelMixin_Tracker implements LevelBridge, LevelAccessor {
      * side effects of the write nest block changes of their own.
      *
      * <p>A change that is not logged and has none of Sponge's own flags runs without a frame, as vanilla code. So does
-     * a change that the platform captures, such as a mod simulating changes with Forge's block snapshots, which stays
-     * the mod's to keep or restore. The block before it is kept, so that whatever the mod leaves in the world is still
-     * logged as a change from before the capture.</p>
+     * a change that the platform captures, such as a mod simulating changes with Forge's block snapshots or Forge's
+     * own capture around the use of an item, which stays theirs to keep or restore. The block before it is kept, so
+     * that whatever is left in the world is still logged as a change from before the capture.</p>
      */
     @WrapOperation(
         method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",

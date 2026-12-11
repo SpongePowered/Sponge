@@ -103,6 +103,7 @@ import org.spongepowered.common.world.SpongeBlockChangeFlag;
 import org.spongepowered.math.vector.Vector3d;
 
 import java.lang.ref.WeakReference;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -134,6 +135,9 @@ interface TransactionSink {
 
     // The block as it was before a platform capture changed the position, taken for the change logged there, if any
     @Nullable SpongeBlockSnapshot takeCaptureOriginal(ResourceKey world, BlockPos pos);
+
+    // The block changes of the growths that ran inside this phase and were thrown by phases of their own, taken once
+    List<ChangeBlock> takeGrowth();
 
     /**
      * Logs a block change that has just been written into a chunk section. The snapshot keeps the replaced state and
@@ -405,6 +409,28 @@ interface TransactionSink {
         this.logTransaction(transaction);
     }
 
+    /**
+     * Logs the inventory change of a player who used an item. The change is cancelled along with the block changes and
+     * the entity spawns that the item's use made, once a plugin has rolled all of them back, so the player gets the
+     * item back. They are rolled back in turn when a plugin cancels the inventory change.
+     *
+     * <p>What the item grew results from its use as well. A growth is thrown by a phase of its own inside the item's
+     * use, so the caller takes its block changes from what this phase kept of them, see {@link #takeGrowth()}.</p>
+     *
+     * @param player The player
+     * @param eventCreator The creator of the event that the change is thrown as
+     * @param resulting The block changes and the entity spawns that the item's use made directly
+     * @param grown The block changes of what the item grew
+     */
+    default void logPlayerInventoryChange(
+        final Player player,
+        final PlayerInventoryTransaction.EventCreator eventCreator,
+        final List<? extends GameTransaction<@NonNull ?>> resulting,
+        final List<ChangeBlock> grown
+    ) {
+        this.logTransaction(new PlayerInventoryTransaction(player, eventCreator, resulting, grown));
+    }
+
     default EffectTransactor logClickContainer(
         final AbstractContainerMenu menu, final int slotNum, final int buttonNum, final ContainerInput clickType, final Player player
     ) {
@@ -499,7 +525,7 @@ interface TransactionSink {
         return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }
 
-    default void logSecondaryInteractionTransaction(
+    default InteractItemWithBlockTransaction logSecondaryInteractionTransaction(
         final ServerPlayer playerIn, final Vector3d hitVec,
         final BlockSnapshot snapshot, final Direction direction, InteractBlockEvent.Secondary.Pre event) {
         final InteractItemWithBlockTransaction transaction = new InteractItemWithBlockTransaction(playerIn,
@@ -512,6 +538,7 @@ interface TransactionSink {
             event.useItemResult()
             );
         this.logTransaction(transaction);
+        return transaction;
     }
 
     default EffectTransactor logSecondaryInteractItemTransaction(

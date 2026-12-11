@@ -66,9 +66,12 @@ public abstract class LevelChunkTicksMixin<T> implements LevelChunkTicksBridge<T
     private void impl$onScheduleUnchecked(final ScheduledTick<T> tick, final CallbackInfo ci) {
         final ServerLevel level = ((LevelTicksBridge<?>) this.impl$tickList).bridge$level();
         final PhaseContext<?> context = PhaseTracker.getWorldInstance(level).getPhaseContext();
-        // A change that a mod captures or restores belongs to the mod, so we leave the ticks it schedules untracked
+        // A change that a mod captures or restores belongs to the mod, so we leave the ticks it schedules untracked.
+        // They are kept, since the platform's own capture around an item use is replayed once its event has passed.
         if (!PlatformHooks.INSTANCE.getWorldHooks().isCapturingBlockSnapshots(level)) {
             context.associateScheduledTickUpdate(level, tick);
+        } else if (context.recordsBlockChanges()) {
+            context.getTransactor().keepCaptureTick(level, tick);
         }
         context.applyOwnerIfAvailable(owner -> ((CreatorTrackedBridge) (Object) tick).tracker$setTrackedUUID(PlayerTracker.Type.CREATOR, owner));
         context.applyNotifierIfAvailable(notified -> ((CreatorTrackedBridge) (Object) tick).tracker$setTrackedUUID(PlayerTracker.Type.NOTIFIER, notified));
