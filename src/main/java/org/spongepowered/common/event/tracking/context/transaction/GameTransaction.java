@@ -173,6 +173,21 @@ public abstract class GameTransaction<E extends Event & Cancellable> implements 
         return false;
     }
 
+    /**
+     * Cancels the earlier transactions that cannot stay without this one, once the event of this transaction has
+     * cancelled it. The events of those transactions have been thrown by then.
+     */
+    protected void cancelDependents() {
+    }
+
+    /**
+     * Cancels this transaction after its event has been thrown, because a later transaction that it cannot stay without
+     * was cancelled. It is restored with everything else that was cancelled.
+     */
+    public void cancelAfterEvent() {
+        this.markCancelled();
+    }
+
     public void postProcessEvent(final PhaseContext<@NonNull ?> context, final E event) {
 
     }

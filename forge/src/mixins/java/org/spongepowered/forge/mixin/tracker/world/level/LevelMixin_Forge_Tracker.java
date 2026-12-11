@@ -55,9 +55,9 @@ import org.spongepowered.common.util.Constants;
  * Level#setBlock call is handed over to that call and bound once at its start.
  *
  * <p>Forge can also capture block snapshots instead of notifying, and replay the notifications later. A write under
- * a mod's capture opens no frame, so the capture and its replay stay the mod's, and what the mod leaves changed is
- * logged from before the capture, see LevelMixin_Tracker#tracker$openBlockChangeFrame. Only Forge's own capture
- * around an item use is left off where Sponge logs the change, see ForgeHooksMixin_Forge_Tracker.</p>
+ * a capture opens no frame, so the capture and its replay stay with whoever turned it on, and what is left changed is
+ * logged from before the capture, see LevelMixin_Tracker#tracker$openBlockChangeFrame. Forge's own replay of the
+ * capture around an item use is handed the frame of the change it replays, see ForgeHooksMixin_Forge_Tracker.</p>
  */
 @Mixin(Level.class)
 public abstract class LevelMixin_Forge_Tracker implements LevelBridge {

@@ -109,7 +109,13 @@ public abstract class ServerPlayerMixin_Inventory extends PlayerMixin_Inventory 
 
     @Override
     protected void inventory$wrapSetSlotWithTransaction(EquipmentSlot slot, ItemStack item, Operation<Void> original) {
-        final PhaseContext<@NonNull ?> context = PhaseTracker.getWorldInstance(this.shadow$serverLevel()).getPhaseContext();
+        final PhaseTracker tracker = PhaseTracker.getWorldInstance(this.shadow$serverLevel());
+        // Forge swaps a copy of the used stack into the hand for its place event, which is no inventory change
+        if (tracker.isDeferringEquipmentChanges()) {
+            original.call(slot, item);
+            return;
+        }
+        final PhaseContext<@NonNull ?> context = tracker.getPhaseContext();
         final TransactionalCaptureSupplier transactor = context.getTransactor();
         final PlayerInventoryTransaction.EventCreator eventCreator = context.getState() instanceof SwapHandItemsState ?
             PlayerInventoryTransaction.EventCreator.SWAP_HAND : PlayerInventoryTransaction.EventCreator.STANDARD;
