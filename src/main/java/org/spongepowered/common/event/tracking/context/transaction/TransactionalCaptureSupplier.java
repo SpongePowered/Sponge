@@ -387,7 +387,10 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
                 continue;
             }
             Sponge.eventManager().post(event);
-            if (event instanceof Cancellable && ((Cancellable) event).isCancelled()) {
+            if (event instanceof Cancellable
+                && ((Cancellable) event).isCancelled()
+                && eventWithTransactions.decider().isEventCancellable()
+            ) {
                 eventWithTransactions.markCancelled();
                 cancelledAny = true;
             }
