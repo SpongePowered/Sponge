@@ -6,8 +6,10 @@
     "mixins": [
         "BlockBehaviour_BlockStateBaseMixin_GameTest_BlockChangeProbe",
         "BlockMixin_GameTest_BlockChangeProbe",
+        "BlockTransformerMixin_GameTest_ItemUseProbe",
         "BuiltinTestFunctionsMixin_GameTest",
         "ChunkSkyLightSourcesMixin_GameTest_BlockChangeProbe",
+        "ConnectionAccessor_GameTest",
         "GameTestHelperMixin_GameTest",
         "GameTestInfoMixin_GameTest",
         "GameTestServerMixin_GameTest",
@@ -18,6 +20,7 @@
         "MinecraftServerAccessor_GameTest",
         "MinecraftServerMixin_GameTest",
         "RegistryDataLoaderMixin_GameTest",
+        "ServerCommonPacketListenerImplAccessor_GameTest",
         "ServerGamePacketListenerImplAccessor_GameTest",
         "ServerLevelMixin_GameTest_BlockChangeProbe",
         "ServerLevel_EntityCallbacksMixin_GameTest",

@@ -29,12 +29,15 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.spongepowered.api.entity.living.player.Player;
 import org.spongepowered.api.event.Cause;
 import org.spongepowered.api.event.CauseStackManager;
 import org.spongepowered.api.event.Event;
+import org.spongepowered.api.event.EventContextKeys;
 import org.spongepowered.api.event.SpongeEventFactory;
 import org.spongepowered.api.event.item.inventory.InteractItemEvent;
 import org.spongepowered.api.item.inventory.ItemStackSnapshot;
+import org.spongepowered.common.bridge.world.entity.PlatformEntityBridge;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.context.transaction.GameTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.type.TransactionTypes;
@@ -50,12 +53,14 @@ public class InteractItemTransaction extends CompositeTransaction<InteractItemEv
 
     private final ServerPlayer player;
     private final ItemStackSnapshot stack;
+    private final boolean wasUsingItem;
 
     public InteractItemTransaction(
         final ServerPlayer playerIn, final ItemStack stackIn) {
         super(TransactionTypes.INTERACT_ITEM_SECONDARY.get());
         this.player = playerIn;
         this.stack = ItemStackUtil.snapshotOf(stackIn);
+        this.wasUsingItem = playerIn.isUsingItem();
 
     }
 
@@ -64,7 +69,12 @@ public class InteractItemTransaction extends CompositeTransaction<InteractItemEv
         @Nullable GameTransaction<@NonNull ?> parent
     ) {
         return Optional.of((context, frame) -> {
-            frame.pushCause(this.player);
+            // A fake player is named in the context alone, as in the pre event of its click
+            if (((PlatformEntityBridge) this.player).bridge$isFakePlayer()) {
+                frame.addContext(EventContextKeys.FAKE_PLAYER, (Player) this.player);
+            } else {
+                frame.pushCause(this.player);
+            }
         });
     }
 
@@ -88,9 +98,13 @@ public class InteractItemTransaction extends CompositeTransaction<InteractItemEv
 
 
 
+    // An item that takes time to use, such as food, has only started its use when the composite event is thrown. A
+    // plugin that cancels the event has that use stopped here, or the item would be used up in a later tick after all.
     @Override
     public void restore(PhaseContext<@NonNull ?> context, InteractItemEvent.Secondary.Post event) {
-
+        if (!this.wasUsingItem && this.player.isUsingItem()) {
+            this.player.stopUsingItem();
+        }
     }
 
 }

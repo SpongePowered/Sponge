@@ -62,6 +62,7 @@ import org.spongepowered.common.entity.PlayerTracker;
 import org.spongepowered.common.event.ShouldFire;
 import org.spongepowered.common.event.SpongeCommonEventFactory;
 import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
+import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.phase.block.BlockPhase;
 import org.spongepowered.common.event.tracking.phase.block.GrowablePhaseContext;
 import org.spongepowered.common.event.tracking.phase.tick.BlockEventTickContext;
@@ -354,6 +355,9 @@ public final class TrackingUtil {
      * Runs {@code grow}, bone meal growing the block at {@code pos}, in the growing phase, so its block changes are
      * thrown as growth with the bone meal used and what grew as their context. Every platform calls this where it has
      * bone meal grow a block.
+     *
+     * <p>The growing phase throws those changes when it ends, which is before the bone meal is taken from its stack.
+     * They are kept for the phase around it, for the inventory change of the player who used the bone meal.</p>
      */
     public static void growWithBonemeal(
         final ServerLevel level, final BlockPos pos, final net.minecraft.world.level.block.state.BlockState state,
@@ -365,13 +369,20 @@ public final class TrackingUtil {
             grow.run();
             return;
         }
+        final PhaseContext<@NonNull ?> enclosing = phaseTracker.getPhaseContext();
+        final List<ChangeBlock> grown;
         try (final GrowablePhaseContext context = BlockPhase.State.GROWING.createPhaseContext(phaseTracker)
             .provideItem(stack)
             .world(level)
             .block(state)
             .pos(pos)) {
             context.buildAndSwitch();
+            final TransactionalCaptureSupplier.Mark mark = context.getTransactor().mark();
             grow.run();
+            grown = context.getTransactor().blockChangesSince(mark);
+        }
+        if (enclosing.recordsBlockChanges()) {
+            enclosing.getTransactor().keepGrowth(grown);
         }
     }
 
