@@ -91,8 +91,11 @@ import java.util.function.Consumer;
  *     snow blocks at (1,1,2) and (1,2,2); {@code wither_base} has a wither's soul sand T with no skulls, its stem at
  *     (1,1,2) and its arms from (0,2,2) to (2,2,2).</li>
  * </ul>
+ *
+ * <p>The tests run in {@link NoRandomTicks}. Otherwise a random tick from the server could weather the copper or grow
+ * the wheat before the dispenser fires, and the test would see a block that no event changed.</p>
  */
-@GameTestGroup("dispenser_behavior")
+@GameTestGroup(value = "dispenser_behavior", environment = NoRandomTicks.class)
 public final class DispenserBehaviorGameTests {
 
     private static final String AIR = "sponge:dispenser/behavior/front_air";
