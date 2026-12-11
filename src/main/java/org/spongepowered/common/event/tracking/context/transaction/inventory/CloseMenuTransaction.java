@@ -56,6 +56,7 @@ public class CloseMenuTransaction extends MenuBasedTransaction<InteractContainer
     private final ServerPlayer player;
     private final ItemStackSnapshot cursor;
     private @MonotonicNonNull List<SlotTransaction> slotTransactions;
+    private boolean used = false;
 
     public CloseMenuTransaction(final Player player) {
         super(TransactionTypes.INTERACT_CONTAINER_EVENT.get(), player.containerMenu);
@@ -75,6 +76,11 @@ public class CloseMenuTransaction extends MenuBasedTransaction<InteractContainer
         final PhaseContext<@NonNull ?> context, @Nullable final GameTransaction<@NonNull ?> parent,
         final ImmutableList<GameTransaction<InteractContainerEvent.Close.Post>> gameTransactions, final Cause currentCause
     ) {
+        // The close processes its own captures, so the packet's phase reaches this transaction again afterwards
+        if (this.used) {
+            return Optional.empty();
+        }
+        this.used = true;
         final ItemStackSnapshot resultingCursor = ItemStackUtil.snapshotOf(this.player.containerMenu.getCarried());
         final Transaction<ItemStackSnapshot> cursorTransaction = new Transaction<>(this.cursor, resultingCursor);
         final InteractContainerEvent.Close.Post event = SpongeEventFactory.createInteractContainerEventClosePost(currentCause, (Container) this.menu,
@@ -83,11 +89,13 @@ public class CloseMenuTransaction extends MenuBasedTransaction<InteractContainer
     }
 
     @Override
-    public void restore(final PhaseContext<@NonNull ?> context, final InteractContainerEvent.Close.Post event) {
-        PacketPhaseUtil.handleCursorRestore(this.player, event.cursorTransaction(), event.isCancelled());
-        PacketPhaseUtil.handleSlotRestore(this.player, this.menu, event.transactions(), event.isCancelled());
+    protected boolean isEventCancellable() {
+        return false;
+    }
 
-        this.player.inventoryMenu.broadcastChanges(); // prevent double capture
+    @Override
+    public void restore(final PhaseContext<@NonNull ?> context, final InteractContainerEvent.Close.Post event) {
+        this.postProcessEvent(context, event);
     }
 
     @Override
@@ -106,21 +114,22 @@ public class CloseMenuTransaction extends MenuBasedTransaction<InteractContainer
 
     @Override
     public void postProcessEvent(final PhaseContext<@NonNull ?> context, final InteractContainerEvent.Close.Post event) {
-        // And restore cursor if needed
-        PacketPhaseUtil.handleCursorRestore(this.player, event.cursorTransaction(), event.isCancelled());
-        PacketPhaseUtil.handleSlotRestore(this.player, this.menu, event.transactions(), event.isCancelled());
+        // The menu is already closed, so rolling back would put items into a menu the player has left
+        event.setCancelled(false);
+        event.cursorTransaction().setValid(true);
+        event.transactions().forEach(transaction -> transaction.setValid(true));
+        PacketPhaseUtil.handleCursorRestore(this.player, event.cursorTransaction(), false);
+        PacketPhaseUtil.handleSlotRestore(this.player, this.menu, event.transactions(), false);
 
         this.player.inventoryMenu.broadcastChanges(); // prevent double capture
     }
 
     @Override
-    public boolean markCancelledTransactions(final InteractContainerEvent.Close.Post event,
-            final ImmutableList<? extends GameTransaction<InteractContainerEvent.Close.Post>> gameTransactions) {
-        if (event.isCancelled()) {
-            event.cursorTransaction().invalidate();
-            return true;
-        }
-        return !event.cursorTransaction().isValid();
+    public boolean markCancelledTransactions(
+        final InteractContainerEvent.Close.Post event,
+        final ImmutableList<? extends GameTransaction<InteractContainerEvent.Close.Post>> gameTransactions
+    ) {
+        return false;
     }
 
     @Override
