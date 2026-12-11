@@ -24,6 +24,8 @@
  */
 package org.spongepowered.common.mixin.tracker.server.network;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerPlayerGameMode;
@@ -68,12 +70,30 @@ public abstract class ServerGamePacketListenerImplMixin_Tracker {
         }
     }
 
-    @Redirect(method = "handleUseItemOn",
-        at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/server/level/ServerPlayerGameMode;useItemOn(Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/world/level/Level;Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/InteractionHand;Lnet/minecraft/world/phys/BlockHitResult;)Lnet/minecraft/world/InteractionResult;"))
-    private InteractionResult tracker$checkState(final ServerPlayerGameMode interactionManager, final ServerPlayer playerIn,
-             final net.minecraft.world.level.Level worldIn, final ItemStack stack, final InteractionHand hand, final BlockHitResult rayTraceResult) {
-        final InteractionResult actionResult = interactionManager.useItemOn(this.player, worldIn, stack, hand, rayTraceResult);
+    @WrapOperation(
+        method = "handleUseItemOn",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/server/level/ServerPlayerGameMode;useItemOn(Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/world/level/Level;Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/InteractionHand;Lnet/minecraft/world/phys/BlockHitResult;)Lnet/minecraft/world/InteractionResult;"
+        )
+    )
+    private InteractionResult tracker$checkState(
+        final ServerPlayerGameMode interactionManager,
+        final ServerPlayer playerIn,
+        final net.minecraft.world.level.Level worldIn,
+        final ItemStack stack,
+        final InteractionHand hand,
+        final BlockHitResult rayTraceResult,
+        final Operation<InteractionResult> original
+    ) {
+        final InteractionResult actionResult = original.call(
+            interactionManager,
+            playerIn,
+            worldIn,
+            stack,
+            hand,
+            rayTraceResult
+        );
         if (PhaseTracker.getInstance().getPhaseContext().isEmpty()) {
             return actionResult;
         }
