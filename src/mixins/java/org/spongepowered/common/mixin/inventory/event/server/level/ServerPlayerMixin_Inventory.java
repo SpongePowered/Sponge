@@ -44,6 +44,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.HorseInventoryMenu;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -272,7 +273,8 @@ public abstract class ServerPlayerMixin_Inventory extends PlayerMixin_Inventory 
             this.inventory$closePacket = null;
 
             final PhaseContext<@NonNull ?> context = tracker.getPhaseContext();
-            if (context.isClientSide()) {
+            // The player's own inventory has no menu type, so the client has nothing to be told to open
+            if (context.isClientSide() && !(this.containerMenu instanceof InventoryMenu)) {
                 final net.minecraft.world.inventory.Slot slot = this.containerMenu.getSlot(0);
                 final net.minecraft.world.Container slotInventory = slot.container;
                 final net.minecraft.network.chat.@Nullable Component title;
@@ -305,7 +307,11 @@ public abstract class ServerPlayerMixin_Inventory extends PlayerMixin_Inventory 
         final PhaseTracker tracker = PhaseTracker.SERVER;
         final PhaseContext<@NonNull ?> context = tracker.getPhaseContext();
         final TransactionalCaptureSupplier transactor = context.getTransactor();
-        try (final EffectTransactor ignored = transactor.logPlayerInventoryChangeWithEffect(player, PlayerInventoryTransaction.EventCreator.STANDARD)) {
+        // We log against the closing menu so that the items it hands back share an event with the slots they leave
+        try (final EffectTransactor ignored = transactor.logPlayerInventoryChangeOnClose(
+            player,
+            (Inventory) instance
+        )) {
             original.call(instance, player);
             instance.broadcastChanges();
             TrackingUtil.processBlockCaptures(context);

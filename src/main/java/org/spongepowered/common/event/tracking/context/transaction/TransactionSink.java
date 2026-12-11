@@ -74,6 +74,7 @@ import org.spongepowered.common.event.tracking.context.transaction.effect.Proces
 import org.spongepowered.common.event.tracking.context.transaction.inventory.ClickCreativeMenuTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.ClickMenuTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.CloseMenuTransaction;
+import org.spongepowered.common.event.tracking.context.transaction.inventory.ClosingMenuInventoryTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.ContainerSlotTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.CraftingPreviewTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.CraftingTransaction;
@@ -415,6 +416,12 @@ interface TransactionSink {
 
     default EffectTransactor logPlayerInventoryChangeWithEffect(final Player player, final PlayerInventoryTransaction.EventCreator eventCreator) {
         final PlayerInventoryTransaction transaction = new PlayerInventoryTransaction(player, eventCreator);
+        this.logTransaction(transaction);
+        return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
+    }
+
+    default EffectTransactor logPlayerInventoryChangeOnClose(final Player player, final Inventory menu) {
+        final ClosingMenuInventoryTransaction transaction = new ClosingMenuInventoryTransaction(player, menu);
         this.logTransaction(transaction);
         return this.pushEffect(new ResultingTransactionBySideEffect(ProcessingSideEffect.INVENTORY));
     }

@@ -46,7 +46,16 @@ public class PlayerInventoryTransaction extends InventoryBasedTransaction {
     private final EventCreator eventCreator;
 
     public PlayerInventoryTransaction(final Player player, final EventCreator eventCreator) {
-        super((Inventory) player.getInventory());
+        this(player, (Inventory) player.getInventory(), eventCreator);
+    }
+
+    // Accepts a menu as the inventory, because the player's inventory only absorbs changes to its own slots
+    protected PlayerInventoryTransaction(
+        final Player player,
+        final Inventory inventory,
+        final EventCreator eventCreator
+    ) {
+        super(inventory);
         this.player = (ServerPlayer) player;
         this.eventCreator = eventCreator;
     }

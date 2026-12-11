@@ -34,7 +34,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.ArmorStand;
-import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.api.Sponge;
@@ -44,6 +43,7 @@ import org.spongepowered.api.event.item.inventory.InteractItemEvent;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestAssertions;
 import org.spongepowered.common.test.gametest.GameTestGroup;
+import org.spongepowered.common.test.gametest.MockPlayers;
 import org.spongepowered.common.test.gametest.SpongeGameTests;
 import org.spongepowered.common.util.VecHelper;
 
@@ -54,6 +54,7 @@ import java.util.function.Consumer;
 public final class InteractItemPrimaryGameTests {
 
     private static final BlockPos BLOCK = new BlockPos(0, 2, 2);
+    private static final Vec3 PLAYER = new Vec3(0.5, 1, 0.5);
     // In reach of the player, who stands at (0.5, 1, 0.5)
     private static final Vec3 ENTITY = new Vec3(0.5, 1, 1.5);
     private static final int CLICKS = 5;
@@ -61,7 +62,7 @@ public final class InteractItemPrimaryGameTests {
     @GameTest(skyAccess = true)
     void airClicksAfterBlockHits(final GameTestHelper helper) {
         helper.setBlock(InteractItemPrimaryGameTests.BLOCK, Blocks.STONE);
-        final ServerPlayer player = InteractItemPrimaryGameTests.survivalPlayer(helper);
+        final ServerPlayer player = MockPlayers.survival(helper, InteractItemPrimaryGameTests.PLAYER);
         final Counters counters = Counters.listen(player);
         try {
             final BlockPos block = helper.absolutePos(InteractItemPrimaryGameTests.BLOCK);
@@ -136,7 +137,7 @@ public final class InteractItemPrimaryGameTests {
     }
 
     private static void assertSwingSkipped(final GameTestHelper helper, final String action, final Consumer<ServerPlayer> perform) {
-        final ServerPlayer player = InteractItemPrimaryGameTests.survivalPlayer(helper);
+        final ServerPlayer player = MockPlayers.survival(helper, InteractItemPrimaryGameTests.PLAYER);
         final Counters counters = Counters.listen(player);
         try {
             perform.accept(player);
@@ -172,18 +173,6 @@ public final class InteractItemPrimaryGameTests {
 
     private static void lookUp(final ServerPlayer player) {
         player.moveTo(player.getX(), player.getY(), player.getZ(), 0, -90);
-    }
-
-    /**
-     * A connected player standing in the test. Vanilla's mock player is always in creative, where hitting stone breaks
-     * it at once, so it's switched to survival to start destroying the block instead.
-     */
-    private static ServerPlayer survivalPlayer(final GameTestHelper helper) {
-        final ServerPlayer player = helper.makeMockServerPlayerInLevel();
-        player.setGameMode(GameType.SURVIVAL);
-        final Vec3 pos = helper.absoluteVec(new Vec3(0.5, 1, 0.5));
-        player.moveTo(pos.x, pos.y, pos.z, 0, 0);
-        return player;
     }
 
     private static void remove(final ServerPlayer player) {
