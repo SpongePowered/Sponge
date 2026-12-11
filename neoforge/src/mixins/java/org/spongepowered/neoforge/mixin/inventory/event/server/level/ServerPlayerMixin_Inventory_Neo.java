@@ -27,7 +27,6 @@ package org.spongepowered.neoforge.mixin.inventory.event.server.level;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Cancellable;
-import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.MenuProvider;
@@ -48,7 +47,6 @@ import org.spongepowered.common.event.tracking.context.transaction.EffectTransac
 import org.spongepowered.neoforge.mixin.inventory.event.entity.PlayerMixin_Inventory_Neo;
 
 import java.util.OptionalInt;
-import java.util.function.Consumer;
 
 @Mixin(ServerPlayer.class)
 public abstract class ServerPlayerMixin_Inventory_Neo  extends PlayerMixin_Inventory_Neo {
@@ -60,7 +58,7 @@ public abstract class ServerPlayerMixin_Inventory_Neo  extends PlayerMixin_Inven
     @Nullable private Object inventory$menuProvider;
 
     @Inject(
-        method = "openMenu(Lnet/minecraft/world/MenuProvider;Ljava/util/function/Consumer;)Ljava/util/OptionalInt;",
+        method = "openMenu",
         at = @At(
             value = "FIELD",
             target = "Lnet/minecraft/server/level/ServerPlayer;containerMenu:Lnet/minecraft/world/inventory/AbstractContainerMenu;",
@@ -72,14 +70,14 @@ public abstract class ServerPlayerMixin_Inventory_Neo  extends PlayerMixin_Inven
         PhaseTracker.getWorldInstance(this.shadow$level()).getPhaseContext().getTransactor().logContainerSet((ServerPlayer) (Object) this);
     }
 
-    @Inject(method = "openMenu(Lnet/minecraft/world/MenuProvider;Ljava/util/function/Consumer;)Ljava/util/OptionalInt;", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;initMenu(Lnet/minecraft/world/inventory/AbstractContainerMenu;)V"))
-    private void impl$onOpenMenu(MenuProvider menuProvider, Consumer<RegistryFriendlyByteBuf> extraDataWriter, CallbackInfoReturnable<OptionalInt> cir) {
+    @Inject(method = "openMenu", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;initMenu(Lnet/minecraft/world/inventory/AbstractContainerMenu;)V"))
+    private void impl$onOpenMenu(final MenuProvider menuProvider, final CallbackInfoReturnable<OptionalInt> cir) {
         this.inventory$menuProvider = menuProvider;
     }
 
     // Neo 26.2 splits the close path on MenuProvider#shouldTriggerClientSideContainerClosingOnOpen,
     // so a cancelled close must be detected after either branch.
-    @Inject(method = "openMenu(Lnet/minecraft/world/MenuProvider;Ljava/util/function/Consumer;)Ljava/util/OptionalInt;", at = {
+    @Inject(method = "openMenu", at = {
         @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;closeContainer()V", shift = At.Shift.AFTER),
         @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;doCloseContainer()V", shift = At.Shift.AFTER)
     }, cancellable = true)
@@ -90,7 +88,7 @@ public abstract class ServerPlayerMixin_Inventory_Neo  extends PlayerMixin_Inven
     }
 
     @WrapOperation(
-        method = "openMenu(Lnet/minecraft/world/MenuProvider;Ljava/util/function/Consumer;)Ljava/util/OptionalInt;",
+        method = "openMenu",
         at = @At(
             value = "INVOKE",
             target = "Lnet/minecraft/world/MenuProvider;createMenu(ILnet/minecraft/world/entity/player/Inventory;Lnet/minecraft/world/entity/player/Player;)Lnet/minecraft/world/inventory/AbstractContainerMenu;"
