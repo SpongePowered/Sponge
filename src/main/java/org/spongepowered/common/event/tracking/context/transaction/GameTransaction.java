@@ -150,6 +150,15 @@ public abstract class GameTransaction<E extends Event & Cancellable> implements 
 
     public abstract boolean markCancelledTransactions(E event, ImmutableList<? extends GameTransaction<E>> transactions);
 
+    /**
+     * Gets whether cancelling the event that this transaction decides undoes what the event covers.
+     *
+     * @return false if the event may be posted but cancelling it must change nothing
+     */
+    protected boolean isEventCancellable() {
+        return true;
+    }
+
     protected boolean hasUnknownChainRequiringCancellation() {
         return false;
     }
