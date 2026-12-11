@@ -31,6 +31,7 @@ import org.spongepowered.common.util.Preconditions;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.function.Consumer;
@@ -70,6 +71,17 @@ final class PhaseStack {
     PhaseContext<?> peekContext() {
         final PhaseContext<?> peek = this.phases.peek();
         return peek == null ? PhaseContext.empty() : peek;
+    }
+
+    // Gets the context that was pushed right before the given one, which is the context of the phase it runs in
+    @Nullable PhaseContext<?> peekBelow(final PhaseContext<?> context) {
+        final Iterator<PhaseContext<?>> iterator = this.phases.iterator();
+        while (iterator.hasNext()) {
+            if (iterator.next() == context) {
+                return iterator.hasNext() ? iterator.next() : null;
+            }
+        }
+        return null;
     }
 
     PhaseContext<?> pop() {
