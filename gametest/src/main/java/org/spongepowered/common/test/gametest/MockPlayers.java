@@ -32,6 +32,8 @@ import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.common.mixin.gametest.ServerGamePacketListenerImplAccessor_GameTest;
 
 /**
@@ -66,6 +68,18 @@ public final class MockPlayers {
             public void testAddedForRerun(final GameTestInfo original, final GameTestInfo rerun, final GameTestRunner runner) {
             }
         });
+        return player;
+    }
+
+    /**
+     * Makes a connected survival player who stands at a position that is relative to the test. Vanilla's mock player is
+     * always in creative, where hitting stone breaks it at once, so it is switched to survival.
+     */
+    public static ServerPlayer survival(final GameTestHelper helper, final Vec3 position) {
+        final ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        player.setGameMode(GameType.SURVIVAL);
+        final Vec3 pos = helper.absoluteVec(position);
+        player.moveTo(pos.x, pos.y, pos.z, 0, 0);
         return player;
     }
 
