@@ -27,6 +27,7 @@ package org.spongepowered.forge.test.gametest.player;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -55,6 +56,7 @@ import org.spongepowered.common.test.gametest.EventRecorder;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestAssertions;
 import org.spongepowered.common.test.gametest.GameTestGroup;
+import org.spongepowered.common.test.gametest.ItemUseProbe;
 import org.spongepowered.common.test.gametest.SpongeGameTests;
 import org.spongepowered.common.test.gametest.player.Clicks;
 import org.spongepowered.common.test.gametest.player.InteractSecondaryGameTests;
@@ -63,6 +65,7 @@ import org.spongepowered.math.vector.Vector3i;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
@@ -77,7 +80,8 @@ import java.util.function.Predicate;
  * south. The player is given the items in the test's first tick and clicks in the next one, for the reason that
  * {@link InteractSecondaryGameTests} gives. A test registers its listeners right before its click and removes them
  * right after it. The children of the click's composite event are written down in the order the composite holds them,
- * see {@link #children}.</p>
+ * see {@link #children}. Code that a mod runs inside the use of its item is run by {@link ItemUseProbe} from the head
+ * of an axe's use, as in {@link InteractionModGameTests}.</p>
  *
  * <p>Forge's event bus posts a multi place event only to the listeners of that event, and not to those of the place
  * event. A listener for place events is therefore registered with both buses.</p>
@@ -340,6 +344,197 @@ public final class CaptureSideEffectGameTests {
                 helper,
                 helper.getLevel().getBlockTicks().hasScheduledTick(center, Blocks.CRAFTER),
                 "Expected the crafter to have its tick scheduled"
+            );
+            helper.succeed();
+        });
+    }
+
+    // Since 26.2 no vanilla block updates its neighbors while it is placed, so this test stands in for a mod's block of
+    // two halves, as a bed, a coffin or a double chest copied from vanilla's bed. Inside the use of its item, the mod
+    // sets both halves, and then it updates the neighbors of the first half and the shapes around it itself, while
+    // Forge is still capturing. Forge holds back the updates of the two changes, but not the mod's updates, which reach
+    // the water and the observer next to the first half right away, as on plain Forge. Sponge keeps the neighbor update
+    // apart until Forge replays the first half, and then posts it as a child of that change, with the water's tick as
+    // its child. The shape update has no event of its own, so the observer's tick is posted behind the replay, as the
+    // tick of a triggered crafter is. Nothing is posted twice. The water's tick from when it was set is cleared first,
+    // since a tick that is already scheduled is not scheduled again.
+    @GameTest(structure = CaptureSideEffectGameTests.EMPTY)
+    void updatesThatAModSendsAfterPlacingBothHalvesArePostedWithTheFirstHalf(final GameTestHelper helper) {
+        final BlockPos secondHalf = CaptureSideEffectGameTests.BESIDE.south();
+        final BlockPos waterSpot = CaptureSideEffectGameTests.BESIDE.north();
+        final BlockPos observerSpot = CaptureSideEffectGameTests.BESIDE.above();
+        helper.setBlock(CaptureSideEffectGameTests.CENTER, Blocks.OAK_LOG);
+        helper.setBlock(waterSpot.below(), Blocks.SMOOTH_STONE);
+        helper.setBlock(waterSpot, Blocks.WATER);
+        helper.setBlock(
+            observerSpot,
+            Blocks.OBSERVER.defaultBlockState().setValue(ObserverBlock.FACING, Direction.DOWN)
+        );
+        final BlockPos first = helper.absolutePos(CaptureSideEffectGameTests.BESIDE);
+        final BlockPos second = helper.absolutePos(secondHalf);
+        final BlockPos water = helper.absolutePos(waterSpot);
+        final BlockPos observer = helper.absolutePos(observerSpot);
+        helper.getLevel().getFluidTicks().clearArea(new BoundingBox(water));
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_AXE));
+        helper.runAfterDelay(1, () -> {
+            final ServerLevel level = helper.getLevel();
+            final AtomicBoolean capturing = new AtomicBoolean();
+            final AtomicBoolean heldBack = new AtomicBoolean();
+            final AtomicBoolean reachedAtOnce = new AtomicBoolean();
+            // Runs inside the axe's use, before the axe strips the log
+            ItemUseProbe.insideAxeUse = () -> {
+                capturing.set(level.captureBlockSnapshots);
+                level.setBlock(first, Blocks.GLASS.defaultBlockState(), 3);
+                level.setBlock(second, Blocks.GLASS.defaultBlockState(), 3);
+                heldBack.set(
+                    !level.getFluidTicks().hasScheduledTick(water, Fluids.WATER)
+                        && !level.getBlockTicks().hasScheduledTick(observer, Blocks.OBSERVER)
+                );
+                level.updateNeighborsAt(first, Blocks.AIR);
+                Blocks.GLASS.defaultBlockState().updateNeighbourShapes(level, first, 3);
+                reachedAtOnce.set(
+                    level.getFluidTicks().hasScheduledTick(water, Fluids.WATER)
+                        && level.getBlockTicks().hasScheduledTick(observer, Blocks.OBSERVER)
+                );
+            };
+            final AtomicInteger posts = new AtomicInteger();
+            final List<String> children = new ArrayList<>();
+            final EventListener<InteractBlockEvent.Secondary.Post> post = event -> {
+                posts.incrementAndGet();
+                children.addAll(CaptureSideEffectGameTests.children(helper, event.children()));
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, post);
+            try {
+                Clicks.rightClickTopOf(helper, player, CaptureSideEffectGameTests.CENTER);
+            } finally {
+                ItemUseProbe.insideAxeUse = null;
+                Sponge.eventManager().unregisterListeners(post);
+            }
+
+            GameTestAssertions.assertTrue(helper, capturing.get(), "Expected the mod's code to run under the capture");
+            GameTestAssertions.assertTrue(
+                helper,
+                heldBack.get(),
+                "Expected Forge to hold back the updates of both halves' own changes"
+            );
+            GameTestAssertions.assertTrue(
+                helper,
+                reachedAtOnce.get(),
+                "Expected the mod's updates to reach the water and the observer inside the use, as on plain Forge"
+            );
+            GameTestAssertions.assertValueEqual(helper, posts.get(), 1, "number of post events");
+            GameTestAssertions.assertValueEqual(
+                helper,
+                children,
+                List.of(
+                    "air -> glass at (0,1,1)",
+                    "air -> glass at (0,1,2)",
+                    "oak_log -> stripped_oak_log at (1,1,1)",
+                    "notify from (0,1,1)",
+                    "tick of water at (0,1,0)",
+                    "notify from (0,1,2)",
+                    "notify from (1,1,1)",
+                    "tick of observer at (0,2,1)",
+                    "slot 1 iron_axe -> 1 iron_axe"
+                ),
+                "children of the post event in order"
+            );
+            helper.assertBlockPresent(Blocks.GLASS, CaptureSideEffectGameTests.BESIDE);
+            helper.assertBlockPresent(Blocks.GLASS, secondHalf);
+            helper.assertBlockPresent(Blocks.STRIPPED_OAK_LOG, CaptureSideEffectGameTests.CENTER);
+            GameTestAssertions.assertTrue(
+                helper,
+                level.getFluidTicks().hasScheduledTick(water, Fluids.WATER),
+                "Expected the water to have its tick scheduled"
+            );
+            GameTestAssertions.assertTrue(
+                helper,
+                level.getBlockTicks().hasScheduledTick(observer, Blocks.OBSERVER),
+                "Expected the observer to have its tick scheduled"
+            );
+            helper.succeed();
+        });
+    }
+
+    // Since 26.2 no vanilla block updates its neighbors or schedules a tick elsewhere while it is placed, so this test
+    // stands in for mods that set several blocks at once and then act on them. Inside the use of its item, the mod sets
+    // two blocks without updates and updates the neighbors of each itself. Then it schedules a tick for the upper
+    // block, and one for water at another spot that no update reaches, as a mod schedules the tick of the fluid around
+    // the blocks that it placed. Forge replays the two blocks without updates, so their updates are the mod's own, and
+    // Sponge posts each as a child of its block's change. The ticks were scheduled outside of any update, so Sponge
+    // keeps them until Forge has replayed its capture, and posts each once behind the replay. The water's tick from
+    // when it was set is cleared first, since a tick that is already scheduled is not scheduled again.
+    @GameTest(structure = CaptureSideEffectGameTests.EMPTY)
+    void ticksThatAModSchedulesItselfArePostedBehindTheReplay(final GameTestHelper helper) {
+        final BlockPos upperSpot = CaptureSideEffectGameTests.BESIDE.above();
+        final BlockPos waterSpot = new BlockPos(2, 1, 2);
+        helper.setBlock(CaptureSideEffectGameTests.CENTER, Blocks.OAK_LOG);
+        helper.setBlock(waterSpot.below(), Blocks.SMOOTH_STONE);
+        helper.setBlock(waterSpot, Blocks.WATER);
+        final BlockPos lower = helper.absolutePos(CaptureSideEffectGameTests.BESIDE);
+        final BlockPos upper = helper.absolutePos(upperSpot);
+        final BlockPos water = helper.absolutePos(waterSpot);
+        helper.getLevel().getFluidTicks().clearArea(new BoundingBox(water));
+        final ServerPlayer player = Clicks.survivalPlayerAtTheNorthEdge(helper, new ItemStack(Items.IRON_AXE));
+        helper.runAfterDelay(1, () -> {
+            final ServerLevel level = helper.getLevel();
+            final AtomicBoolean capturing = new AtomicBoolean();
+            final AtomicBoolean tickBeforeTheMod = new AtomicBoolean();
+            // Runs inside the axe's use, before the axe strips the log
+            ItemUseProbe.insideAxeUse = () -> {
+                capturing.set(level.captureBlockSnapshots);
+                tickBeforeTheMod.set(level.getFluidTicks().hasScheduledTick(water, Fluids.WATER));
+                level.setBlock(lower, Blocks.GLASS.defaultBlockState(), 2);
+                level.setBlock(upper, Blocks.GLASS.defaultBlockState(), 2);
+                level.updateNeighborsAt(lower, Blocks.GLASS);
+                level.updateNeighborsAt(upper, Blocks.GLASS);
+                level.scheduleTick(upper, Blocks.GLASS, 1);
+                level.scheduleTick(water, Fluids.WATER, Fluids.WATER.getTickDelay(level));
+            };
+            final AtomicInteger posts = new AtomicInteger();
+            final List<String> children = new ArrayList<>();
+            final EventListener<InteractBlockEvent.Secondary.Post> post = event -> {
+                posts.incrementAndGet();
+                children.addAll(CaptureSideEffectGameTests.children(helper, event.children()));
+            };
+            SpongeGameTests.listen(InteractBlockEvent.Secondary.Post.class, post);
+            try {
+                Clicks.rightClickTopOf(helper, player, CaptureSideEffectGameTests.CENTER);
+            } finally {
+                ItemUseProbe.insideAxeUse = null;
+                Sponge.eventManager().unregisterListeners(post);
+            }
+
+            GameTestAssertions.assertTrue(helper, capturing.get(), "Expected the mod's code to run under the capture");
+            GameTestAssertions.assertFalse(
+                helper,
+                tickBeforeTheMod.get(),
+                "Expected the water to have no tick before the mod scheduled one"
+            );
+            GameTestAssertions.assertValueEqual(helper, posts.get(), 1, "number of post events");
+            GameTestAssertions.assertValueEqual(
+                helper,
+                children,
+                List.of(
+                    "air -> glass at (0,1,1)",
+                    "air -> glass at (0,2,1)",
+                    "oak_log -> stripped_oak_log at (1,1,1)",
+                    "notify from (0,1,1)",
+                    "notify from (0,2,1)",
+                    "notify from (1,1,1)",
+                    "tick of glass at (0,2,1)",
+                    "tick of water at (2,1,2)",
+                    "slot 1 iron_axe -> 1 iron_axe"
+                ),
+                "children of the post event in order"
+            );
+            helper.assertBlockPresent(Blocks.GLASS, CaptureSideEffectGameTests.BESIDE);
+            helper.assertBlockPresent(Blocks.GLASS, upperSpot);
+            helper.assertBlockPresent(Blocks.STRIPPED_OAK_LOG, CaptureSideEffectGameTests.CENTER);
+            GameTestAssertions.assertTrue(
+                helper,
+                level.getFluidTicks().hasScheduledTick(water, Fluids.WATER),
+                "Expected the water to have its tick scheduled"
             );
             helper.succeed();
         });
