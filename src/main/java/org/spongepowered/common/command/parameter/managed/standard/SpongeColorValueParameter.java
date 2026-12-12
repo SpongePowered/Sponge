@@ -66,7 +66,7 @@ public final class SpongeColorValueParameter extends ResourceKeyedArgumentValueP
             .append(Component.newline())
             .append(Component.text("* Comma separated RGB color, surrounded by double quotes, with values from 0 to 255 (such as \"0,128,255\")"))
             .build();
-    private final static Pattern HEX_CODE = Pattern.compile("(#?)(?<colorcode>[0-9A-Fa-f]{6})");
+    private final static Pattern HEX_CODE = Pattern.compile("(#|0[xX])?(?<colorcode>[0-9A-Fa-f]{6})");
     private final static Collection<String> CHAT_FORMATTING_NAMES = Arrays.stream(ChatFormatting.values())
             .filter(x -> x.isColor())
             .map(x -> x.getName().toLowerCase(Locale.ROOT))
