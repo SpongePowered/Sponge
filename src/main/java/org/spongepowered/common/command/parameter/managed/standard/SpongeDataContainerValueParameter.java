@@ -26,6 +26,7 @@ package org.spongepowered.common.command.parameter.managed.standard;
 
 import com.google.common.collect.ImmutableList;
 import com.mojang.brigadier.arguments.ArgumentType;
+import net.kyori.adventure.text.Component;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.spongepowered.api.ResourceKey;
 import org.spongepowered.api.command.CommandCause;
@@ -33,9 +34,13 @@ import org.spongepowered.api.command.CommandCompletion;
 import org.spongepowered.api.command.exception.ArgumentParseException;
 import org.spongepowered.api.command.parameter.ArgumentReader;
 import org.spongepowered.api.data.persistence.DataContainer;
+import org.spongepowered.api.data.persistence.DataFormats;
+import org.spongepowered.api.data.persistence.InvalidDataException;
+import org.spongepowered.api.data.persistence.InvalidDataFormatException;
 import org.spongepowered.common.command.brigadier.argument.ResourceKeyedArgumentValueParser;
 import org.spongepowered.common.util.Constants;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -59,6 +64,33 @@ public final class SpongeDataContainerValueParameter extends ResourceKeyedArgume
     @Override
     public @NonNull Optional<? extends DataContainer> parseValue(
             final @NonNull CommandCause cause, final ArgumentReader.@NonNull Mutable reader) throws ArgumentParseException {
-        return Optional.of(reader.parseDataContainer());
+        final ArgumentReader.Immutable state = reader.immutable();
+        final ArgumentParseException notSnbt;
+        try {
+            return Optional.of(reader.parseDataContainer());
+        } catch (final ArgumentParseException e) {
+            notSnbt = e;
+        }
+        reader.setState(state);
+        // HOCON has no end of its own, and JSON is HOCON as well, so the rest of the input is read as one document.
+        final String rest = reader.remaining();
+        try {
+            final DataContainer container = DataFormats.HOCON.get().read(rest);
+            while (reader.canRead()) {
+                reader.skipChar();
+            }
+            return Optional.of(container);
+        } catch (final InvalidDataException | InvalidDataFormatException | IOException notHocon) {
+            throw reader.createException(
+                Component.text()
+                    .append(Component.text("The data is neither SNBT nor HOCON."))
+                    .append(Component.newline())
+                    .append(Component.text("SNBT: "))
+                    .append(notSnbt.superText())
+                    .append(Component.newline())
+                    .append(Component.text("HOCON: " + notHocon.getMessage()))
+                    .build()
+            );
+        }
     }
 }

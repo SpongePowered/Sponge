@@ -75,7 +75,7 @@ public final class SpongeTextValueParameter extends AbstractArgumentParser<Compo
         if (this.consumeAll) {
             toConvert = reader.remaining();
             while (reader.canRead()) {
-                reader.parseString();
+                reader.skipChar();
             }
         } else {
             toConvert = reader.parseString();
