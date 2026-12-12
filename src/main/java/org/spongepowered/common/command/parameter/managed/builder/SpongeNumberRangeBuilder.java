@@ -88,11 +88,11 @@ public final class SpongeNumberRangeBuilder<T extends Number> implements Variabl
             };
 
     public static SpongeNumberRangeBuilder<Double> doubleBuilder() {
-        return new SpongeNumberRangeBuilder<>(Double.MIN_VALUE, Double.MAX_VALUE, SpongeNumberRangeBuilder.DOUBLE);
+        return new SpongeNumberRangeBuilder<>(-Double.MAX_VALUE, Double.MAX_VALUE, SpongeNumberRangeBuilder.DOUBLE);
     }
 
     public static SpongeNumberRangeBuilder<Float> floatBuilder() {
-        return new SpongeNumberRangeBuilder<>(Float.MIN_VALUE, Float.MAX_VALUE, SpongeNumberRangeBuilder.FLOAT);
+        return new SpongeNumberRangeBuilder<>(-Float.MAX_VALUE, Float.MAX_VALUE, SpongeNumberRangeBuilder.FLOAT);
     }
 
     public static SpongeNumberRangeBuilder<Integer> intBuilder() {
