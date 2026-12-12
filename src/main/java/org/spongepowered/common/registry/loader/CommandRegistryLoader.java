@@ -306,8 +306,8 @@ public final class CommandRegistryLoader {
             l.add(Operators.ADDITION, SpongeAdditionOperator::new);
             l.add(Operators.ASSIGN, () -> new SpongeOperator("="));
             l.add(Operators.DIVISION, SpongeDivisionOperator::new);
-            l.add(Operators.MAX, SpongeMinOperator::new);
-            l.add(Operators.MIN, SpongeMaxOperator::new);
+            l.add(Operators.MAX, SpongeMaxOperator::new);
+            l.add(Operators.MIN, SpongeMinOperator::new);
             l.add(Operators.MODULUS, SpongeModulusOperator::new);
             l.add(Operators.MULTIPLICATION, SpongeMultiplicationOperator::new);
             l.add(Operators.SUBTRACTION, SpongeSubtractionOperator::new);
