@@ -302,10 +302,13 @@ public final class SpongeGameTestEngine implements TestEngine {
         return blocks;
     }
 
-    // The test whose structure the entity is in or next to: vanilla clears entities that close when a test passes
+    // The test whose structure the entity is in or next to: vanilla clears entities that close when a test passes.
+    // We skip tests whose chunks the runner released, since this runs while the level adds the entity. Loading the
+    // entity's own chunk here would start tracking it before the level does, and the add would then throw.
     private static Optional<GameTestInfo> containing(final Collection<GameTestInfo> infos, final Entity entity) {
         return infos.stream()
             .filter(info -> info.getLevel() == entity.level() && info.getTestBlockPos() != null
+                && info.getLevel().isLoaded(info.getTestBlockPos())
                 && info.getLevel().getBlockEntity(info.getTestBlockPos()) instanceof TestInstanceBlockEntity)
             .filter(info -> info.getStructureBounds().inflate(1.0).contains(entity.position()))
             .findFirst();
