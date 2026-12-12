@@ -49,11 +49,13 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public final class SpongeColorValueParameter extends ResourceKeyedArgumentValueParser<Color> {
 
@@ -66,11 +68,22 @@ public final class SpongeColorValueParameter extends ResourceKeyedArgumentValueP
             .append(Component.newline())
             .append(Component.text("* Comma separated RGB color, surrounded by double quotes, with values from 0 to 255 (such as \"0,128,255\")"))
             .build();
-    private final static Pattern HEX_CODE = Pattern.compile("(#?)(?<colorcode>[0-9A-Fa-f]{6})");
+    private final static Pattern HEX_CODE = Pattern.compile("(#|0[xX])?(?<colorcode>[0-9A-Fa-f]{6})");
     private final static Collection<String> CHAT_FORMATTING_NAMES = Arrays.stream(ChatFormatting.values())
             .filter(x -> x.isColor())
             .map(x -> x.getName().toLowerCase(Locale.ROOT))
             .collect(Collectors.toList());
+    // Vanilla has its own color for every other name in Color, and we keep reading those names as vanilla does.
+    private static final Map<String, Color> API_NAMES = Map.of(
+        "cyan", Color.CYAN,
+        "dark_cyan", Color.DARK_CYAN,
+        "dark_magenta", Color.DARK_MAGENTA,
+        "lime", Color.LIME,
+        "magenta", Color.MAGENTA,
+        "navy", Color.NAVY,
+        "pink", Color.PINK,
+        "purple", Color.PURPLE
+    );
     private final ColorArgument colorArgumentType = ColorArgument.color();
 
     public SpongeColorValueParameter(final ResourceKey key) {
@@ -106,6 +119,10 @@ public final class SpongeColorValueParameter extends ResourceKeyedArgumentValueP
         // Hex codes and comma separated RGB values require commas, so we need to parse the string,
         // rather than use the unquoted string the ColorArgument does.
         final String string = reader.parseString();
+        final Color named = SpongeColorValueParameter.API_NAMES.get(string.toLowerCase(Locale.ROOT));
+        if (named != null) {
+            return Optional.of(named);
+        }
 
         // Hex code (with optional #)
         final Matcher matcher = SpongeColorValueParameter.HEX_CODE.matcher(string);
@@ -130,8 +147,10 @@ public final class SpongeColorValueParameter extends ResourceKeyedArgumentValueP
 
     @Override
     public List<CommandCompletion> complete(final CommandCause context, final String currentInput) {
-        return SpongeColorValueParameter.CHAT_FORMATTING_NAMES
-                .stream()
+        return Stream.concat(
+                SpongeColorValueParameter.CHAT_FORMATTING_NAMES.stream(),
+                SpongeColorValueParameter.API_NAMES.keySet().stream()
+            )
                 .filter(x -> x.startsWith(currentInput.toLowerCase(Locale.ROOT)))
                 .map(SpongeCommandCompletion::new)
                 .collect(Collectors.toList());

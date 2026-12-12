@@ -27,26 +27,16 @@ package org.spongepowered.common.command.parameter.managed.standard;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.spongepowered.api.ResourceKey;
 import org.spongepowered.api.command.CommandCause;
-import org.spongepowered.api.command.CommandCompletion;
 import org.spongepowered.api.command.exception.ArgumentParseException;
 import org.spongepowered.api.command.parameter.ArgumentReader;
-import org.spongepowered.api.command.parameter.managed.clientcompletion.ClientCompletionType;
-import org.spongepowered.api.command.parameter.managed.clientcompletion.ClientCompletionTypes;
-import org.spongepowered.common.command.brigadier.argument.ResourceKeyedArgumentValueParser;
+import org.spongepowered.common.command.brigadier.argument.ResourceKeyedZeroAdvanceValueParameter;
 
-import java.util.Collections;
-import java.util.List;
 import java.util.Optional;
 
-public final class SpongeNoneValueParameter extends ResourceKeyedArgumentValueParser<Void> {
+public final class SpongeNoneValueParameter extends ResourceKeyedZeroAdvanceValueParameter<Void> {
 
     public SpongeNoneValueParameter(final ResourceKey key) {
         super(key);
-    }
-
-    @Override
-    public List<CommandCompletion> complete(final @NonNull CommandCause cause, final @NonNull String currentInput) {
-        return Collections.emptyList();
     }
 
     @Override
@@ -58,11 +48,6 @@ public final class SpongeNoneValueParameter extends ResourceKeyedArgumentValuePa
     @Override
     public @NonNull String usage(final @NonNull String key) {
         return "";
-    }
-
-    @Override
-    public @NonNull List<ClientCompletionType> clientCompletionType() {
-        return Collections.singletonList(ClientCompletionTypes.NONE.get());
     }
 
 }

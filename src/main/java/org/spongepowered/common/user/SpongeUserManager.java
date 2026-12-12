@@ -206,6 +206,10 @@ public final class SpongeUserManager implements UserManager {
 
     @Override
     public boolean exists(final UUID playerUuid) {
+        // A player who joined for the first time has no file until the server saves them, and they load all the same.
+        if (this.server.getPlayerList().getPlayer(playerUuid) != null) {
+            return true;
+        }
         if (this.userCache.getIfPresent(playerUuid) == null) {
             // Does the file exist?
             final @Nullable Path path = this.getPlayerDataFile(playerUuid);
