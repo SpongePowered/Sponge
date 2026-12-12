@@ -46,7 +46,6 @@ import net.minecraft.commands.arguments.TimeArgument;
 import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.commands.arguments.blocks.BlockStateArgument;
 import net.minecraft.commands.arguments.coordinates.RotationArgument;
-import net.minecraft.commands.arguments.coordinates.Vec2Argument;
 import net.minecraft.commands.arguments.coordinates.Vec3Argument;
 import net.minecraft.commands.arguments.item.ItemArgument;
 import net.minecraft.commands.arguments.selector.EntitySelector;
@@ -111,6 +110,7 @@ import org.spongepowered.common.command.parameter.managed.standard.SpongeServerL
 import org.spongepowered.common.command.parameter.managed.standard.SpongeTargetBlockValueParameter;
 import org.spongepowered.common.command.parameter.managed.standard.SpongeTargetEntityValueParameter;
 import org.spongepowered.common.command.parameter.managed.standard.SpongeUserValueParameter;
+import org.spongepowered.common.command.parameter.managed.standard.SpongeVector2dValueParameter;
 import org.spongepowered.common.command.registrar.BrigadierCommandRegistrar;
 import org.spongepowered.common.command.registrar.SpongeCommandRegistrarTypes;
 import org.spongepowered.common.command.registrar.SpongeParameterizedCommandRegistrar;
@@ -125,7 +125,6 @@ import org.spongepowered.common.command.selector.SpongeSelectorType;
 import org.spongepowered.common.item.SpongeItemStackSnapshot;
 import org.spongepowered.common.registry.RegistryLoader;
 import org.spongepowered.common.util.VecHelper;
-import org.spongepowered.math.vector.Vector2d;
 import org.spongepowered.math.vector.Vector3d;
 
 import java.net.MalformedURLException;
@@ -189,12 +188,7 @@ public final class CommandRegistryLoader {
             );
             l.add(ResourceKeyedValueParameters.USER, SpongeUserValueParameter::new);
             l.add(ResourceKeyedValueParameters.UUID, k -> ClientNativeArgumentParser.createIdentity(k, UuidArgument.uuid()));
-            l.add(ResourceKeyedValueParameters.VECTOR2D, k -> ClientNativeArgumentParser.createConverter(k, Vec2Argument.vec2(),
-                    (reader, cause, result) -> {
-                        final net.minecraft.world.phys.Vec3 r = result.getPosition((CommandSourceStack) cause);
-                        return new Vector2d(r.x, r.z);
-                    })
-            );
+            l.add(ResourceKeyedValueParameters.VECTOR2D, SpongeVector2dValueParameter::new);
             l.add(ResourceKeyedValueParameters.VECTOR3D, k -> ClientNativeArgumentParser.createConverter(k, Vec3Argument.vec3(false),
                     (reader, cause, result) -> VecHelper.toVector3d(result.getPosition((CommandSourceStack) cause))));
             l.add(ResourceKeyedValueParameters.WORLD, k -> ClientNativeArgumentParser.createConverter(k,
@@ -309,8 +303,8 @@ public final class CommandRegistryLoader {
             l.add(Operators.ADDITION, SpongeAdditionOperator::new);
             l.add(Operators.ASSIGN, () -> new SpongeOperator("="));
             l.add(Operators.DIVISION, SpongeDivisionOperator::new);
-            l.add(Operators.MAX, SpongeMinOperator::new);
-            l.add(Operators.MIN, SpongeMaxOperator::new);
+            l.add(Operators.MAX, SpongeMaxOperator::new);
+            l.add(Operators.MIN, SpongeMinOperator::new);
             l.add(Operators.MODULUS, SpongeModulusOperator::new);
             l.add(Operators.MULTIPLICATION, SpongeMultiplicationOperator::new);
             l.add(Operators.SUBTRACTION, SpongeSubtractionOperator::new);
