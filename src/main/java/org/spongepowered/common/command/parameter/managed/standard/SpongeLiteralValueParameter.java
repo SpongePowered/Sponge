@@ -40,7 +40,6 @@ import org.spongepowered.common.util.Constants;
 
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -62,18 +61,17 @@ public final class SpongeLiteralValueParameter<T> extends AbstractArgumentParser
             final ArgumentReader.@NonNull Mutable reader,
             final CommandContext.@NonNull Builder context) throws ArgumentParseException {
 
-        final Collection<String> collection = this.literalSupplier.get();
-        final Iterator<String> iterator = collection.iterator();
-        final String[] toCompare = reader.parseString().split(" ");
-        int x = 0;
-        while (iterator.hasNext() && x < toCompare.length) {
-            if (!iterator.next().equals(toCompare[x++])) {
-                throw reader.createException(Component.text("The provided literal was not " + String.join(" ", collection)));
+        final String literal = String.join(" ", this.literalSupplier.get());
+        final String remaining = reader.remaining();
+        // The words of the literal are separate arguments, so we match them against the input before we read a string.
+        if (remaining.startsWith(literal)
+            && (remaining.length() == literal.length() || Character.isWhitespace(remaining.charAt(literal.length())))
+        ) {
+            for (int i = 0; i < literal.length(); i++) {
+                reader.skipChar();
             }
-        }
-
-        if (iterator.hasNext()) {
-            throw reader.createException(Component.text("The provided literal was not " + String.join(" ", collection)));
+        } else if (!reader.parseString().equals(literal)) {
+            throw reader.createException(Component.text("The provided literal was not " + literal));
         }
 
         return Optional.of(this.returnValue.get());
