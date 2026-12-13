@@ -31,7 +31,6 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.coordinates.Vec2Argument;
-import net.minecraft.commands.arguments.coordinates.Vec3Argument;
 import net.minecraft.commands.arguments.coordinates.WorldCoordinate;
 import net.minecraft.commands.arguments.coordinates.WorldCoordinates;
 import net.minecraft.world.phys.Vec3;
@@ -88,7 +87,7 @@ public final class SpongeVector2dValueParameter
                 x = WorldCoordinate.parseDouble(input, false);
             }
             if (!input.canRead() || (input.peek() != ' ' && input.peek() != ',')) {
-                throw Vec3Argument.ERROR_NOT_COMPLETE.createWithContext(input);
+                throw Vec2Argument.ERROR_NOT_COMPLETE.createWithContext(input);
             }
             input.skip();
             final WorldCoordinate z = WorldCoordinate.parseDouble(input, false);
