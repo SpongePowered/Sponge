@@ -89,6 +89,7 @@
     "server.level.TicketStorageMixin",
     "server.network.LegacyQueryHandlerMixin",
     "server.network.ServerCommonPacketListenerImplMixin",
+    "server.network.ServerCommandSuggestionsProviderMixin",
     "server.network.ServerConfigurationPacketListenerImplMixin",
     "server.network.ServerGamePacketListenerImplMixin",
     "server.network.ServerHandshakePacketListenerImplMixin",
