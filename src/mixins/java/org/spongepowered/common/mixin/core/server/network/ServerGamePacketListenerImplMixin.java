@@ -25,8 +25,6 @@
 package org.spongepowered.common.mixin.core.server.network;
 
 import com.mojang.brigadier.ParseResults;
-import com.mojang.brigadier.suggestion.Suggestions;
-import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;
 import net.minecraft.commands.CommandSourceStack;
@@ -37,13 +35,11 @@ import net.minecraft.network.chat.LastSeenMessages;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
-import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket;
 import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.network.protocol.game.ServerboundAttackPacket;
 import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
-import net.minecraft.network.protocol.game.ServerboundCommandSuggestionPacket;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket;
@@ -72,8 +68,6 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.Sponge;
 import org.spongepowered.api.block.BlockSnapshot;
 import org.spongepowered.api.block.entity.Sign;
-import org.spongepowered.api.command.CommandCause;
-import org.spongepowered.api.command.manager.CommandMapping;
 import org.spongepowered.api.data.Keys;
 import org.spongepowered.api.data.type.HandType;
 import org.spongepowered.api.data.value.ListValue;
@@ -103,8 +97,6 @@ import org.spongepowered.common.accessor.server.level.ServerPlayerGameModeAccess
 import org.spongepowered.common.adventure.SpongeAdventure;
 import org.spongepowered.common.bridge.server.level.ServerPlayerBridge;
 import org.spongepowered.common.bridge.server.network.ServerGamePacketListenerImplBridge;
-import org.spongepowered.common.command.manager.SpongeCommandManager;
-import org.spongepowered.common.command.registrar.BrigadierBasedRegistrar;
 import org.spongepowered.common.entity.player.tab.SpongeTabList;
 import org.spongepowered.common.event.ShouldFire;
 import org.spongepowered.common.event.SpongeCommonEventFactory;
@@ -116,13 +108,11 @@ import org.spongepowered.common.event.tracking.phase.player.PlayerPhase;
 import org.spongepowered.common.item.util.ItemStackUtil;
 import org.spongepowered.common.network.channel.SpongeChannelPayload;
 import org.spongepowered.common.profile.SpongeGameProfile;
-import org.spongepowered.common.util.CommandUtil;
 import org.spongepowered.common.util.VecHelper;
 import org.spongepowered.math.vector.Vector3d;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -161,38 +151,6 @@ public abstract class ServerGamePacketListenerImplMixin extends ServerCommonPack
     @Override
     public void bridge$ignoreNextSwing() {
         this.impl$ignoreNextSwing = true;
-    }
-
-    @Inject(method = "handleCustomCommandSuggestions", at = @At("HEAD"), cancellable = true)
-    private void impl$getSuggestionsFromNonBrigCommand(final ServerboundCommandSuggestionPacket packet, final CallbackInfo ci) {
-        final String rawCommand = packet.command();
-        final String[] command = CommandUtil.extractCommandString(rawCommand);
-        final CommandCause cause = CommandCause.create();
-        final SpongeCommandManager manager = SpongeCommandManager.get(this.server);
-        if (!rawCommand.contains(" ")) {
-            final SuggestionsBuilder builder = new SuggestionsBuilder(command[0], 0);
-            if (command[0].isEmpty()) {
-                manager.getAliasesForCause(cause).forEach(builder::suggest);
-            } else {
-                manager.getAliasesThatStartWithForCause(cause, command[0]).forEach(builder::suggest);
-            }
-            this.connection.send(new ClientboundCommandSuggestionsPacket(packet.id(), builder.build()));
-            ci.cancel();
-        } else {
-            final Optional<CommandMapping> mappingOptional =
-                    manager.commandMapping(command[0].toLowerCase(Locale.ROOT))
-                            .filter(x -> !(x.registrar() instanceof BrigadierBasedRegistrar));
-            if (mappingOptional.isPresent()) {
-                final CommandMapping mapping = mappingOptional.get();
-                if (mapping.registrar().canExecute(cause, mapping)) {
-                    final SuggestionsBuilder builder = CommandUtil.createSuggestionsForRawCommand(rawCommand, command, cause, mapping);
-                    this.connection.send(new ClientboundCommandSuggestionsPacket(packet.id(), builder.build()));
-                } else {
-                    this.connection.send(new ClientboundCommandSuggestionsPacket(packet.id(), Suggestions.empty().join()));
-                }
-                ci.cancel();
-            }
-        }
     }
 
     @Inject(method = "handleMovePlayer",

@@ -24,6 +24,7 @@
  */
 package org.spongepowered.common.mixin.gametest;
 
+import net.minecraft.server.network.ServerCommandSuggestionsProvider;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
@@ -33,4 +34,7 @@ public interface ServerGamePacketListenerImplAccessor_GameTest {
 
     @Accessor("awaitingTeleport")
     int gametest$awaitingTeleport();
+
+    @Accessor("commandSuggestionsProvider")
+    ServerCommandSuggestionsProvider gametest$commandSuggestionsProvider();
 }
