@@ -273,9 +273,19 @@ public final class ChangeBlock extends BlockEventBasedTransaction {
     public boolean absorbBlockDropsPreparation(
         final PhaseContext<@NonNull ?> context, final PrepareBlockDropsTransaction transaction
     ) {
-        return this.original.blockChange == BlockChange.BREAK
-            && this.affectedPosition.equals(transaction.affectedPosition)
-            && this.original.state() == transaction.getOriginalSnapshot().state();
+        return this.original.blockChange == BlockChange.BREAK && this.removes(transaction);
+    }
+
+    /**
+     * Whether this change replaces the block that the drops were prepared for, however it replaces it: a torch that
+     * water washes away is replaced by water, which is not a break.
+     *
+     * @param drops The drops that were logged before this change
+     * @return Whether the drops belong to this change
+     */
+    public boolean removes(final PrepareBlockDropsTransaction drops) {
+        return this.affectedPosition.equals(drops.affectedPosition)
+            && this.original.state() == drops.getOriginalSnapshot().state();
     }
 
     @Override
