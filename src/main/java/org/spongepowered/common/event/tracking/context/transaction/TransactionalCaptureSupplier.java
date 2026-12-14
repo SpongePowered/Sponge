@@ -53,6 +53,7 @@ import org.spongepowered.common.event.tracking.TrackingUtil;
 import org.spongepowered.common.event.tracking.context.ICaptureSupplier;
 import org.spongepowered.common.event.tracking.context.transaction.block.ChangeBlock;
 import org.spongepowered.common.event.tracking.context.transaction.block.NeighborNotification;
+import org.spongepowered.common.event.tracking.context.transaction.block.PrepareBlockDropsTransaction;
 import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.type.TransactionType;
 import org.spongepowered.common.event.tracking.context.transaction.world.SpawnEntityTransaction;
@@ -390,6 +391,14 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
                 this.tail.next = gameTransaction;
             }
             this.tail = gameTransaction;
+        }
+        // Vanilla drops some blocks before it removes them, such as a rail that lost its support or a torch that water
+        // washes away, so the drops are logged first, right beside the removal
+        if (transaction instanceof final ChangeBlock change
+            && gameTransaction.previous instanceof final PrepareBlockDropsTransaction drops
+            && change.removes(drops)
+        ) {
+            gameTransaction.takeSideEffectsFrom(drops);
         }
         return null;
     }
@@ -915,7 +924,13 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
                     if (sideEffect.head == null) {
                         continue;
                     }
-                    final var elements = TransactionalCaptureSupplier.batchTransactions(sideEffect.head, pointer, context, transactionPostEventBuilder);
+                    // Each side effect is judged against the transaction that caused it, not the batch decider
+                    final var elements = TransactionalCaptureSupplier.batchTransactions(
+                        sideEffect.head,
+                        transaction,
+                        context,
+                        transactionPostEventBuilder
+                    );
                     generatedEvent.ifPresent(e -> transaction.associateSideEffectEvents(e, elements.stream().map(EventByTransaction::event)));
                     builder.addAll(elements);
                 }
