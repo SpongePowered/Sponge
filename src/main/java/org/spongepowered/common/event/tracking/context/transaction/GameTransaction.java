@@ -89,6 +89,20 @@ public abstract class GameTransaction<E extends Event & Cancellable> implements 
         this.sideEffects.addLast(effect);
     }
 
+    /**
+     * Makes the side effects of another transaction side effects of this one, in the order they were logged, so that
+     * what the other transaction caused is judged against this transaction instead.
+     *
+     * @param other The transaction to take the side effects from, which has none afterwards
+     */
+    final void takeSideEffectsFrom(final GameTransaction<@NonNull ?> other) {
+        if (other.sideEffects == null) {
+            return;
+        }
+        other.sideEffects.forEach(this::addLast);
+        other.sideEffects = null;
+    }
+
     public final boolean hasChildTransactions() {
         return this.sideEffects != null && this.sideEffects.stream().anyMatch(effect -> effect.head != null);
     }
