@@ -24,6 +24,7 @@
  */
 package org.spongepowered.common.event.tracking.context.transaction;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMultimap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -31,19 +32,28 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.spongepowered.api.Sponge;
+import org.spongepowered.api.event.Cause;
+import org.spongepowered.api.event.CauseStackManager;
 import org.spongepowered.api.world.DefaultWorldKeys;
 import org.spongepowered.common.event.tracking.BlockChangeFlagManager;
 import org.spongepowered.common.event.tracking.PhaseContext;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.event.tracking.context.StubPhaseState;
 import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
+import org.spongepowered.common.event.tracking.context.transaction.type.NoOpTransactionType;
+import org.spongepowered.common.event.tracking.context.transaction.type.TransactionType;
+import org.spongepowered.common.util.PrettyPrinter;
 
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.function.BiConsumer;
 
 /**
  * Which transaction the side effects of a transaction are judged against: the one that caused them, whatever batch
@@ -53,6 +63,55 @@ public final class TransactionalCaptureSupplierTest {
 
     private static final BlockPos RAIL = new BlockPos(0, 300, 0);
     private static final BlockPos OTHER = new BlockPos(2, 300, 0);
+
+    // Three transactions of one type are batched into one event, whose decider is the last of them. The event of
+    // each one's side effect must still name that one as its parent, so that invalidating it, and only it, cancels
+    // what it caused.
+    @SuppressWarnings("deprecation")
+    @Test
+    void sideEffectsAreJudgedAgainstTheTransactionThatCausedThem() {
+        try (final PhaseContext<@NonNull ?> context = StubPhaseState.getInstance()
+            .createPhaseContext(PhaseTracker.getInstance())
+        ) {
+            context.buildAndSwitch();
+            final TransactionalCaptureSupplier transactor = context.getTransactor();
+            final List<StubTransaction> causes = new ArrayList<>();
+            final List<SideEffectTransaction> sideEffects = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                final StubTransaction cause = new StubTransaction("cause[" + i + "]");
+                transactor.logTransaction(cause);
+                try (final EffectTransactor ignored = transactor.pushEffect(
+                    new ResultingTransactionBySideEffect(ProcessingSideEffect.NOTIFY_NEIGHBOR)
+                )) {
+                    final SideEffectTransaction sideEffect = new SideEffectTransaction();
+                    transactor.logTransaction(sideEffect);
+                    sideEffects.add(sideEffect);
+                }
+                causes.add(cause);
+            }
+
+            final List<EventByTransaction<@NonNull ?>> batched = TransactionalCaptureSupplier.batchTransactions(
+                causes.get(0),
+                null,
+                context,
+                ImmutableMultimap.builder()
+            );
+
+            Assertions.assertEquals(3, batched.size(), "events of the side effects");
+            for (int i = 0; i < 3; i++) {
+                final EventByTransaction<@NonNull ?> event = batched.get(i);
+                Assertions.assertSame(sideEffects.get(i), event.decider(), "side effect of event " + i);
+                Assertions.assertSame(causes.get(i), event.parent(), "parent of the side effect of cause " + i);
+            }
+            causes.get(1).cancelled = true;
+            Assertions.assertEquals(
+                List.of(false, true, false),
+                batched.stream().map(EventByTransaction::isParentOrDeciderCancelled).toList(),
+                "side effects cancelled with their cause"
+            );
+            transactor.clear();
+        }
+    }
 
     // A rail that lost its support drops itself and then removes itself. The removal is logged after the drops, and
     // must take them over, as it would if the drops were logged under it.
@@ -218,4 +277,49 @@ public final class TransactionalCaptureSupplierTest {
         void run(PhaseContext<@NonNull ?> context, TransactionalCaptureSupplier transactor, StubTransaction drop);
     }
 
+    /**
+     * A side effect of another type than its cause, so that it neither ends its cause's batch nor joins it, and that
+     * throws an event of its own
+     */
+    private static final class SideEffectTransaction extends GameTransaction<StubEvent> {
+
+        private static final TransactionType<StubEvent> TYPE = new NoOpTransactionType<>(false, "side effect");
+
+        SideEffectTransaction() {
+            super(SideEffectTransaction.TYPE);
+        }
+
+        @Override
+        public Optional<BiConsumer<PhaseContext<@NonNull ?>, CauseStackManager.StackFrame>> getFrameMutator(
+            final @Nullable GameTransaction<@NonNull ?> parent
+        ) {
+            return Optional.empty();
+        }
+
+        @Override
+        public void addToPrinter(final PrettyPrinter printer) {
+        }
+
+        @Override
+        public Optional<StubEvent> generateEvent(
+            final PhaseContext<@NonNull ?> context,
+            final @Nullable GameTransaction<@NonNull ?> parent,
+            final ImmutableList<GameTransaction<StubEvent>> transactions,
+            final Cause currentCause
+        ) {
+            return Optional.of(new StubEvent());
+        }
+
+        @Override
+        public void restore(final PhaseContext<@NonNull ?> context, final StubEvent event) {
+        }
+
+        @Override
+        public boolean markCancelledTransactions(
+            final StubEvent event,
+            final ImmutableList<? extends GameTransaction<StubEvent>> transactions
+        ) {
+            return false;
+        }
+    }
 }

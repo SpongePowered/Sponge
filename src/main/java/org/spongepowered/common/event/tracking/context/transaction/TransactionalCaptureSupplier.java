@@ -533,7 +533,13 @@ public final class TransactionalCaptureSupplier implements ICaptureSupplier, Tra
                     if (sideEffect.head == null) {
                         continue;
                     }
-                    builder.addAll(TransactionalCaptureSupplier.batchTransactions(sideEffect.head, pointer, context, transactionPostEventBuilder));
+                    // Each side effect is judged against the transaction that caused it, not the batch decider
+                    builder.addAll(TransactionalCaptureSupplier.batchTransactions(
+                        sideEffect.head,
+                        transaction,
+                        context,
+                        transactionPostEventBuilder
+                    ));
                 }
             }
         }
