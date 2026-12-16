@@ -25,6 +25,7 @@
 package org.spongepowered.common.mixin.api.minecraft.commands;
 
 import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.audience.ForwardingAudience;
 import net.kyori.adventure.identity.Identified;
 import net.kyori.adventure.identity.Identity;
 import net.kyori.adventure.text.Component;
@@ -61,6 +62,12 @@ public abstract class CommandSourceStackMixin_API implements CommandCause {
                 .orElseGet(() -> this.cause().first(Subject.class).orElseGet(Sponge::systemSubject));
     }
 
+    /**
+     * adventure-platform already implements {@link ForwardingAudience.Single} in this class.
+     * However, their implementation returns an adapter audience (e.g. ServerPlayerAudience instead of ServerPlayer).
+     * We prefer to return directly the player or whatever the audience is when possible, so that SpongeAPI consumers can do instanceof or casts.
+     * This should not affect adventure-platform consumers.
+     */
     @Override
     public Audience audience() {
         return this.cause().context()

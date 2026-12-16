@@ -24,6 +24,7 @@
  */
 package org.spongepowered.common;
 
+import net.kyori.adventure.audience.Audience;
 import org.spongepowered.api.Server;
 import org.spongepowered.common.command.manager.SpongeCommandManager;
 import org.spongepowered.common.profile.SpongeGameProfileManager;
@@ -34,6 +35,8 @@ import org.spongepowered.common.world.server.SpongeWorldManager;
 import org.spongepowered.common.world.storage.SpongePlayerDataManager;
 
 public interface SpongeServer extends SpongeEngine, Server {
+
+    Audience playersAudience();
 
     @Override
     ServerScheduler scheduler();

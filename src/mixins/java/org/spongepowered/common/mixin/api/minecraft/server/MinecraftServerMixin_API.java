@@ -25,10 +25,8 @@
 package org.spongepowered.common.mixin.api.minecraft.server;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.Iterables;
 import net.kyori.adventure.audience.Audience;
-import net.kyori.adventure.audience.MessageType;
-import net.kyori.adventure.identity.Identity;
+import net.kyori.adventure.audience.ForwardingAudience;
 import net.kyori.adventure.resource.ResourcePackRequest;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
@@ -77,7 +75,6 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.common.SpongeCommon;
 import org.spongepowered.common.SpongeServer;
-import org.spongepowered.common.adventure.SpongeAdventure;
 import org.spongepowered.common.bridge.commands.CommandsBridge;
 import org.spongepowered.common.bridge.server.MinecraftServerBridge;
 import org.spongepowered.common.command.manager.SpongeCommandManager;
@@ -100,7 +97,6 @@ import org.spongepowered.common.world.teleport.SpongeTeleportHelper;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -111,7 +107,7 @@ import java.util.stream.Stream;
 @SuppressWarnings("rawtypes")
 @Mixin(MinecraftServer.class)
 @Implements(value = @Interface(iface = Server.class, prefix = "server$", remap = Interface.Remap.NONE))
-public abstract class MinecraftServerMixin_API implements SpongeServer, SpongeRegistryHolder {
+public abstract class MinecraftServerMixin_API implements SpongeServer, SpongeRegistryHolder, ForwardingAudience.Single {
 
     // @formatter:off
     @Shadow @Final private long[] tickTimesNanos;
@@ -144,7 +140,8 @@ public abstract class MinecraftServerMixin_API implements SpongeServer, SpongeRe
 
     @Shadow public abstract int shadow$playerIdleTimeout();
 
-    private Iterable<? extends Audience> audiences;
+    private Audience api$playersAudience;
+    private Audience api$serverAudience;
     private ServerScheduler api$scheduler;
     private SpongeWorldManager api$worldManager;
     private SpongeTeleportHelper api$teleportHelper;
@@ -180,11 +177,26 @@ public abstract class MinecraftServerMixin_API implements SpongeServer, SpongeRe
     }
 
     @Override
-    public @NonNull Iterable<? extends Audience> audiences() {
-        if (this.audiences == null) {
-            this.audiences = Iterables.concat((List) this.shadow$getPlayerList().getPlayers(), Collections.singleton(Sponge.game().systemSubject()));
+    public Audience playersAudience() {
+        if (this.api$playersAudience == null) {
+            this.api$playersAudience = Audience.audience((List) this.shadow$getPlayerList().getPlayers());
         }
-        return this.audiences;
+        return this.api$playersAudience;
+    }
+
+    /**
+     * adventure-platform implements {@link ForwardingAudience.Single} in the server.
+     * However, their implementation only forward to the console, not the players.
+     * To maintain our contract we have to override and in theory breaks adventure-platform's one.
+     * In practice, all adventure-platform consumers seem to obtain the server audience using
+     * {@code MinecraftServerAudiences.of(server).console()} which is unaffected by our override.
+     */
+    @Override
+    public @NonNull Audience audience() {
+        if (this.api$serverAudience == null) {
+            this.api$serverAudience = Audience.audience(this.playersAudience(), Sponge.game().systemSubject());
+        }
+        return this.api$serverAudience;
     }
 
     @Override
@@ -480,11 +492,6 @@ public abstract class MinecraftServerMixin_API implements SpongeServer, SpongeRe
     @Override
     public BlockDestructionIdCache getBlockDestructionIdCache() {
         return this.api$blockDestructionIdCache;
-    }
-
-    @Override
-    public void sendMessage(final Identity identity, final Component message, final MessageType type) {
-        this.shadow$getPlayerList().broadcastSystemMessage(SpongeAdventure.asVanilla(message), false);
     }
 
     @Override

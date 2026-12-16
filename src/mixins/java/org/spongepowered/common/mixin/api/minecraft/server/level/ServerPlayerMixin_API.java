@@ -24,21 +24,13 @@
  */
 package org.spongepowered.common.mixin.api.minecraft.server.level;
 
-import net.kyori.adventure.audience.MessageType;
 import net.kyori.adventure.bossbar.BossBar;
-import net.kyori.adventure.chat.SignedMessage;
-import net.kyori.adventure.identity.Identity;
-import net.kyori.adventure.permission.PermissionChecker;
-import net.kyori.adventure.pointer.Pointers;
-import net.kyori.adventure.resource.ResourcePackRequest;
 import net.kyori.adventure.text.Component;
 import net.minecraft.advancements.Advancement;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.ChatType;
-import net.minecraft.network.chat.MessageSignature;
 import net.minecraft.network.chat.PlayerChatMessage;
-import net.minecraft.network.protocol.game.ClientboundDeleteChatPacket;
 import net.minecraft.network.protocol.game.ClientboundInitializeBorderPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -46,7 +38,6 @@ import net.minecraft.server.PlayerAdvancements;
 import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.phys.Vec3;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.advancement.AdvancementProgress;
@@ -74,14 +65,12 @@ import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.common.SpongeCommon;
 import org.spongepowered.common.accessor.server.network.ServerCommonPacketListenerImplAccessor;
-import org.spongepowered.common.accessor.server.network.ServerGamePacketListenerImplAccessor;
 import org.spongepowered.common.accessor.world.level.border.WorldBorderAccessor;
 import org.spongepowered.common.adventure.SpongeAdventure;
 import org.spongepowered.common.bridge.network.ConnectionBridge;
 import org.spongepowered.common.bridge.server.PlayerAdvancementsBridge;
 import org.spongepowered.common.bridge.server.ServerScoreboardBridge;
 import org.spongepowered.common.bridge.server.level.ServerPlayerBridge;
-import org.spongepowered.common.bridge.server.network.ServerCommonPacketListenerImplBridge;
 import org.spongepowered.common.bridge.server.network.ServerGamePacketListenerImplBridge;
 import org.spongepowered.common.bridge.world.level.border.WorldBorderBridge;
 import org.spongepowered.common.entity.player.SpongeUserView;
@@ -96,7 +85,6 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 
 @Mixin(net.minecraft.server.level.ServerPlayer.class)
 public abstract class ServerPlayerMixin_API extends PlayerMixin_API implements ServerPlayer {
@@ -110,12 +98,6 @@ public abstract class ServerPlayerMixin_API extends PlayerMixin_API implements S
     @Shadow public abstract void shadow$sendSystemMessage(final net.minecraft.network.chat.Component $$0);
 
     // @formatter:on
-
-
-    @Shadow
-    @Nullable
-    private Vec3 enteredLavaOnVehiclePosition;
-    private volatile Pointers api$pointers;
 
     @Override
     public ServerWorld world() {
@@ -320,91 +302,6 @@ public abstract class ServerPlayerMixin_API extends PlayerMixin_API implements S
     // Audience
 
     @Override
-    public @NonNull Pointers pointers() {
-        Pointers pointers = this.api$pointers;
-        if (pointers == null) {
-            synchronized (this) {
-                if (this.api$pointers == null) {
-                    this.api$pointers = pointers = Pointers.builder()
-                        .withDynamic(Identity.NAME, () -> ((net.minecraft.server.level.ServerPlayer) (Object) this).getGameProfile().name())
-                        .withDynamic(Identity.DISPLAY_NAME, () -> this.displayName().get())
-                        .withDynamic(Identity.UUID, ((Entity) (Object) this)::getUUID)
-                        .withDynamic(Identity.LOCALE, this::locale)
-                        .withStatic(PermissionChecker.POINTER, permission -> SpongeAdventure.asAdventure(this.permissionValue(permission)))
-                        .build();
-                } else {
-                    return this.api$pointers;
-                }
-            }
-        }
-        return pointers;
-    }
-
-    @Override
-    @Deprecated
-    @SuppressWarnings("deprecation")
-    public void sendMessage(final Identity identity, final Component message, final MessageType type) {
-        if (this.impl$isFake) {
-            return;
-        }
-        this.shadow$sendSystemMessage(SpongeAdventure.asVanilla(Objects.requireNonNull(message, "message")));
-        // TODO chatMessage
-        // this.shadow$sendChatMessage(PlayerChatMessage.unsigned(mcMessage), new ChatSender(mcIdentity, name, teamName));
-    }
-
-    @Override
-    public void sendMessage(final @NonNull Component message) {
-        if (this.impl$isFake) {
-            return;
-        }
-        this.shadow$sendSystemMessage(SpongeAdventure.asVanilla(message));
-    }
-
-    @Override
-    public void sendMessage(final @NonNull Component message, final net.kyori.adventure.chat.ChatType.@NonNull Bound boundChatType) {
-        if (this.impl$isFake) {
-            return;
-        }
-        this.connection.sendDisguisedChatMessage(SpongeAdventure.asVanilla(message), SpongeAdventure.asVanilla(this.shadow$level().registryAccess(), boundChatType));
-    }
-
-    @Override
-    public void sendMessage(final @NonNull SignedMessage signedMessage, final net.kyori.adventure.chat.ChatType.@NonNull Bound boundChatType) {
-        if (this.impl$isFake) {
-            return;
-        }
-        // TODO: implement once we actually expose a way to get signed messages in-api
-        this.connection.sendDisguisedChatMessage(
-            SpongeAdventure.asVanilla(Objects.requireNonNullElse(signedMessage.unsignedContent(), Component.text(signedMessage.message()))),
-            SpongeAdventure.asVanilla(this.shadow$level().registryAccess(), boundChatType)
-        );
-    }
-
-    @Override
-    public void deleteMessage(final SignedMessage.@NonNull Signature signature) {
-        if (this.impl$isFake) {
-            return;
-        }
-        this.connection.send(new ClientboundDeleteChatPacket(((MessageSignature) (Object) signature)
-            .pack(((ServerGamePacketListenerImplAccessor) this.connection).accessor$messageSignatureCache())));
-    }
-
-    @Override
-    public void sendPlayerListHeader(final Component header) {
-        this.tabList().setHeader(Objects.requireNonNull(header, "header"));
-    }
-
-    @Override
-    public void sendPlayerListFooter(final Component footer) {
-        this.tabList().setFooter(Objects.requireNonNull(footer, "footer"));
-    }
-
-    @Override
-    public void sendPlayerListHeaderAndFooter(final Component header, final Component footer) {
-        this.tabList().setHeaderAndFooter(Objects.requireNonNull(header, "header"), Objects.requireNonNull(footer, "footer"));
-    }
-
-    @Override
     public void showBossBar(final BossBar bar) {
         if (this.impl$isFake) {
             return;
@@ -425,20 +322,5 @@ public abstract class ServerPlayerMixin_API extends PlayerMixin_API implements S
     @Override
     public @NonNull Locale locale() {
         return ((ServerPlayerBridge) this).bridge$getLanguage();
-    }
-
-    @Override
-    public void sendResourcePacks(final @NonNull ResourcePackRequest request) {
-        ((ServerCommonPacketListenerImplBridge) this.connection).bridge$sendResourcePacks(request);
-    }
-
-    @Override
-    public void removeResourcePacks(final @NonNull UUID id, final @NonNull UUID @NonNull ... others) {
-        ((ServerCommonPacketListenerImplBridge) this.connection).bridge$removeResourcePacks(id, others);
-    }
-
-    @Override
-    public void clearResourcePacks() {
-        ((ServerCommonPacketListenerImplBridge) this.connection).bridge$clearResourcePacks();
     }
 }

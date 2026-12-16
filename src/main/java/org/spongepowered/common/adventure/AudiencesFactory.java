@@ -26,18 +26,19 @@ package org.spongepowered.common.adventure;
 
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.audience.ForwardingAudience;
+import org.spongepowered.api.Sponge;
 import org.spongepowered.api.adventure.Audiences;
 import org.spongepowered.api.entity.living.player.server.ServerPlayer;
 import org.spongepowered.common.SpongeCommon;
+import org.spongepowered.common.SpongeServer;
 
-import java.util.List;
 import java.util.stream.Collectors;
 
 public final class AudiencesFactory implements Audiences.Factory {
 
     @Override
     public Audience onlinePlayers() {
-        return Audience.audience((List<ServerPlayer>) (List) SpongeCommon.server().getPlayerList().getPlayers());
+        return ((SpongeServer) Sponge.server()).playersAudience();
     }
 
     @Override
