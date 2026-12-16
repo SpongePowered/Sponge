@@ -28,6 +28,9 @@ import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.audience.ForwardingAudience;
 import net.kyori.adventure.identity.Identified;
 import net.kyori.adventure.identity.Identity;
+import net.kyori.adventure.permission.PermissionChecker;
+import net.kyori.adventure.pointer.Pointered;
+import net.kyori.adventure.pointer.Pointers;
 import net.kyori.adventure.text.Component;
 import net.minecraft.commands.CommandSourceStack;
 import org.checkerframework.checker.nullness.qual.NonNull;
@@ -42,13 +45,14 @@ import org.spongepowered.api.service.permission.Subject;
 import org.spongepowered.api.world.Locatable;
 import org.spongepowered.api.world.server.ServerLocation;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.common.adventure.SpongeAdventure;
 import org.spongepowered.common.bridge.commands.CommandSourceStackBridge;
 import org.spongepowered.math.vector.Vector3d;
 
 import java.util.Optional;
 
 @Mixin(CommandSourceStack.class)
-public abstract class CommandSourceStackMixin_API implements CommandCause {
+public abstract class CommandSourceStackMixin_API implements CommandCause, ForwardingAudience.Single {
 
     @Override
     public Cause cause() {
@@ -123,4 +127,18 @@ public abstract class CommandSourceStackMixin_API implements CommandCause {
         this.audience().sendMessage(identity, message);
     }
 
+    /**
+     * Obtain pointers from the subject instead of the audience.
+     */
+    @Override
+    public @NonNull Pointers pointers() {
+        final Subject subject = this.subject();
+        if (subject instanceof Pointered pointered) {
+            return pointered.pointers();
+        }
+        return Pointers.builder()
+            .withDynamic(Identity.NAME, subject::identifier)
+            .withStatic(PermissionChecker.POINTER, permission -> SpongeAdventure.asAdventure(subject.permissionValue(permission)))
+            .build();
+    }
 }

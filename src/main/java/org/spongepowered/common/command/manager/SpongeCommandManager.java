@@ -72,7 +72,6 @@ import org.spongepowered.api.registry.RegistryTypes;
 import org.spongepowered.api.service.pagination.PaginationService;
 import org.spongepowered.api.service.permission.Subject;
 import org.spongepowered.common.SpongeCommon;
-import org.spongepowered.common.adventure.CallbackCommand;
 import org.spongepowered.common.adventure.SpongeAdventure;
 import org.spongepowered.common.bridge.commands.CommandsBridge;
 import org.spongepowered.common.command.SpongeCommandCompletion;
@@ -489,11 +488,6 @@ public abstract class SpongeCommandManager implements CommandManager.Mutable {
         } catch (final CommandFailedRegistrationException ex) {
             throw new RuntimeException("Failed to create pagination command!", ex);
         }
-
-        registrar.register(
-                Launch.instance().commonPlugin(),
-                CallbackCommand.INSTANCE.createCommand(),
-                CallbackCommand.NAME);
     }
 
     public Collection<CommandNode<CommandSourceStack>> getNonBrigadierSuggestions(final CommandCause cause) {
