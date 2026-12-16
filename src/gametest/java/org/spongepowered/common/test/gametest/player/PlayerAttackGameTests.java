@@ -27,12 +27,18 @@ package org.spongepowered.common.test.gametest.player;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.Sponge;
+import org.spongepowered.api.event.Cancellable;
 import org.spongepowered.api.event.Cause;
 import org.spongepowered.api.event.Event;
 import org.spongepowered.api.event.EventListener;
@@ -70,6 +76,9 @@ public final class PlayerAttackGameTests {
     // The server ignores an attack on a target out of the player's reach, so the target stands one block away
     private static final Vec3 TARGET = new Vec3(0.5, 1, 1.5);
 
+    // A sweep reaches the living entities within a block of the target, so the bystander stands beside it
+    private static final Vec3 BYSTANDER = new Vec3(1.5, 1, 1.5);
+
     private static final List<String> NOT_ATTACKED = List.of("InteractEntityEvent.Primary");
     private static final List<String> PRE_ONLY = List.of("InteractEntityEvent.Primary", "AttackEntityEvent.Pre");
     // A hanging entity hurts itself while the attack asks whether to skip it, so the attack events never start
@@ -95,6 +104,7 @@ public final class PlayerAttackGameTests {
     void pigIsDamaged(final GameTestHelper helper) {
         PlayerAttackGameTests.assertHit(
             helper,
+            MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
             EntityType.PIG,
             PlayerAttackGameTests.DAMAGED,
             pig -> GameTestAssertions.assertTrue(helper, pig.getHealth() < pig.getMaxHealth(), "The pig lost no health")
@@ -112,7 +122,13 @@ public final class PlayerAttackGameTests {
         );
         SpongeGameTests.listen(AttackEntityEvent.Pre.class, canceller);
         try {
-            PlayerAttackGameTests.assertHit(helper, EntityType.PIG, PlayerAttackGameTests.PRE_ONLY, unhurt);
+            PlayerAttackGameTests.assertHit(
+                helper,
+                MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
+                EntityType.PIG,
+                PlayerAttackGameTests.PRE_ONLY,
+                unhurt
+            );
         } finally {
             Sponge.eventManager().unregisterListeners(canceller);
         }
@@ -129,7 +145,13 @@ public final class PlayerAttackGameTests {
         );
         SpongeGameTests.listen(AttackEntityEvent.Post.class, canceller);
         try {
-            PlayerAttackGameTests.assertHit(helper, EntityType.PIG, PlayerAttackGameTests.ATTACKED, unhurt);
+            PlayerAttackGameTests.assertHit(
+                helper,
+                MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
+                EntityType.PIG,
+                PlayerAttackGameTests.ATTACKED,
+                unhurt
+            );
         } finally {
             Sponge.eventManager().unregisterListeners(canceller);
         }
@@ -150,6 +172,7 @@ public final class PlayerAttackGameTests {
         try {
             PlayerAttackGameTests.assertHit(
                 helper,
+                MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
                 EntityType.PIG,
                 PlayerAttackGameTests.DAMAGED,
                 pig -> {
@@ -167,6 +190,7 @@ public final class PlayerAttackGameTests {
     void armorStandIsStruck(final GameTestHelper helper) {
         PlayerAttackGameTests.assertHit(
             helper,
+            MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
             EntityType.ARMOR_STAND,
             PlayerAttackGameTests.DAMAGED,
             stand -> GameTestAssertions.assertFalse(helper, stand.isRemoved(), "One hit broke the armor stand")
@@ -177,6 +201,7 @@ public final class PlayerAttackGameTests {
     void minecartIsStruck(final GameTestHelper helper) {
         PlayerAttackGameTests.assertHit(
             helper,
+            MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
             EntityType.MINECART,
             PlayerAttackGameTests.DAMAGED,
             minecart -> GameTestAssertions.assertTrue(helper, minecart.getDamage() > 0, "The minecart took no damage")
@@ -191,6 +216,7 @@ public final class PlayerAttackGameTests {
         try {
             PlayerAttackGameTests.assertHit(
                 helper,
+                MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
                 EntityType.END_CRYSTAL,
                 PlayerAttackGameTests.DAMAGED,
                 crystal -> GameTestAssertions.assertTrue(helper, crystal.isRemoved(), "The end crystal is still there")
@@ -200,14 +226,47 @@ public final class PlayerAttackGameTests {
         }
     }
 
+    @GameTest(skyAccess = true)
+    void sweepDamagesTheBystander(final GameTestHelper helper) {
+        PlayerAttackGameTests.assertSweep(
+            helper,
+            null,
+            List.of(
+                "AttackEntityEvent.Pre",
+                "AttackEntityEvent.Post",
+                "DamageEntityEvent.Pre",
+                "DamageEntityEvent.Post"
+            )
+        );
+    }
+
+    @GameTest(skyAccess = true)
+    void cancelledSweepPreLeavesBystanderUnhurt(final GameTestHelper helper) {
+        PlayerAttackGameTests.assertSweep(helper, AttackEntityEvent.Pre.class, List.of("AttackEntityEvent.Pre"));
+    }
+
+    @GameTest(skyAccess = true)
+    void cancelledSweepPostLeavesBystanderUnhurt(final GameTestHelper helper) {
+        PlayerAttackGameTests.assertSweep(
+            helper,
+            AttackEntityEvent.Post.class,
+            List.of("AttackEntityEvent.Pre", "AttackEntityEvent.Post")
+        );
+    }
+
     // A deflected projectile ends the attack after the Pre event and before anything is hurt
     @GameTest(skyAccess = true)
     void fireballIsDeflected(final GameTestHelper helper) {
         PlayerAttackGameTests.assertHit(
             helper,
+            MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
             EntityType.FIREBALL,
             PlayerAttackGameTests.PRE_ONLY,
-            fireball -> GameTestAssertions.assertTrue(helper, fireball.getOwner() != null, "The fireball has no owner")
+            fireball -> GameTestAssertions.assertTrue(
+                helper,
+                fireball.getOwner() != null,
+                "The fireball has no owner"
+            )
         );
     }
 
@@ -215,6 +274,7 @@ public final class PlayerAttackGameTests {
     void itemFrameBreaks(final GameTestHelper helper) {
         PlayerAttackGameTests.assertHit(
             helper,
+            MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
             EntityType.ITEM_FRAME,
             PlayerAttackGameTests.HURT_WHILE_SKIPPED,
             frame -> {
@@ -228,6 +288,7 @@ public final class PlayerAttackGameTests {
     void paintingBreaks(final GameTestHelper helper) {
         PlayerAttackGameTests.assertHit(
             helper,
+            MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
             EntityType.PAINTING,
             PlayerAttackGameTests.HURT_WHILE_SKIPPED,
             painting -> {
@@ -241,6 +302,7 @@ public final class PlayerAttackGameTests {
     void interactionRecordsTheAttack(final GameTestHelper helper) {
         PlayerAttackGameTests.assertHit(
             helper,
+            MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
             EntityType.INTERACTION,
             PlayerAttackGameTests.NOT_ATTACKED,
             target -> GameTestAssertions.assertTrue(
@@ -255,6 +317,7 @@ public final class PlayerAttackGameTests {
     void unattackableEntityIsLeftAlone(final GameTestHelper helper) {
         PlayerAttackGameTests.assertHit(
             helper,
+            MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER),
             EntityType.EYE_OF_ENDER,
             PlayerAttackGameTests.NOT_ATTACKED,
             eye -> {
@@ -265,18 +328,69 @@ public final class PlayerAttackGameTests {
     }
 
     /**
-     * Has a new survival player send an attack packet for a new {@code type} entity, then fails unless the hit threw
+     * Has a player sweep a sword at a pig with a second pig beside it, then fails unless the first pig was damaged as
+     * by any attack, the sweep threw exactly the {@code expected} events for the bystander, and the bystander was hurt
+     * only if none of its events was cancelled. The bystander's events of the {@code cancelled} type are cancelled.
+     */
+    private static void assertSweep(
+        final GameTestHelper helper,
+        final @Nullable Class<? extends AttackEntityEvent> cancelled,
+        final List<String> expected
+    ) {
+        final ServerPlayer player = MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER);
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_SWORD));
+        // A mock player is not ticked, so it never recharges the attack strength that a sweep needs and never lands
+        player.getAttribute(Attributes.ATTACK_SPEED).setBaseValue(1024);
+        player.setOnGround(true);
+        final Pig bystander = helper.spawn(EntityType.PIG, PlayerAttackGameTests.BYSTANDER);
+
+        final List<String> events = new ArrayList<>();
+        final EventListener<DamageCalculationEvent> listener = event -> {
+            if (event.entity() != bystander) {
+                return;
+            }
+            events.add(EventRecorder.apiName(event));
+            if (cancelled != null && cancelled.isInstance(event)) {
+                ((Cancellable) event).setCancelled(true);
+            }
+        };
+        SpongeGameTests.listen(AttackEntityEvent.class, listener);
+        SpongeGameTests.listen(DamageEntityEvent.class, listener);
+        try {
+            PlayerAttackGameTests.assertHit(
+                helper,
+                player,
+                EntityType.PIG,
+                PlayerAttackGameTests.DAMAGED,
+                pig -> {
+                    GameTestAssertions.assertTrue(helper, pig.getHealth() < pig.getMaxHealth(), "The pig is unhurt");
+                    GameTestAssertions.assertValueEqual(helper, events, expected, "events for the bystander");
+                    GameTestAssertions.assertValueEqual(
+                        helper,
+                        bystander.getHealth() < bystander.getMaxHealth(),
+                        cancelled == null,
+                        "whether the bystander was hurt"
+                    );
+                }
+            );
+        } finally {
+            Sponge.eventManager().unregisterListeners(listener);
+        }
+    }
+
+    /**
+     * Has the player send an attack packet for a new {@code type} entity, then fails unless the hit threw
      * nothing, threw exactly the {@code expected} events for the target, and left no attack tracker, cause or phase
      * behind. {@code after} checks the target itself.
      */
     private static <T extends Entity> void assertHit(
         final GameTestHelper helper,
+        final ServerPlayer player,
         final EntityType<T> type,
         final List<String> expected,
         final Consumer<T> after
     ) {
         final T target = helper.spawn(type, PlayerAttackGameTests.TARGET);
-        final ServerPlayer player = MockPlayers.survival(helper, PlayerAttackGameTests.PLAYER);
         final PhaseTracker tracker = PhaseTracker.getInstance();
         final PhaseContext<?> phase = tracker.getPhaseContext();
         final Cause cause = tracker.currentCause();
