@@ -33,14 +33,16 @@ jobs:
         with:
           runtime_version: 21
           publishing_branch_regex: 'api-\d+'
-          # What the prepared Minecraft images restore (.github/actions/minecraft-image) stays out of the Actions
-          # cache, which is too small to hold it for every branch. Every leg leaves out every platform's files,
-          # because a leg can restore another leg's Gradle home. Keep these in step with the image's paths
+          # What the images restore (.github/actions/minecraft-image) stays out of the Actions cache, which is too
+          # small to hold it for every branch. Every leg leaves out every platform's files, because a leg can
+          # restore another leg's Gradle home. Keep these in step with the image's paths
           gradle_home_cache_excludes: |
             caches/VanillaGradle
             caches/forge_gradle
             caches/minecraftforge
             caches/neoformruntime
+            caches/modules-2
+            wrapper
       - name: setup / cache minecraft dependencies
         uses: "actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf" # v4.2.2
         if: "!startsWith(github.ref, 'refs/heads/update/') || matrix.project == 'vanilla'"
