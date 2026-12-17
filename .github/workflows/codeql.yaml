@@ -1,0 +1,39 @@
+# Replaces GitHub's default CodeQL setup, which saved a dependency cache of about 350 MB for every branch
+name: "CodeQL"
+
+on:
+  push:
+    branches: [ 'api-*' ]
+  pull_request:
+    branches: [ 'api-*' ]
+  schedule:
+    - cron: '23 4 * * 1'
+
+jobs:
+  analyze:
+    name: "analyze (${{ matrix.language }})"
+    runs-on: ubuntu-26.04
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [ actions, java-kotlin ]
+    steps:
+      - name: checkout
+        uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          persist-credentials: false
+      - name: initialize CodeQL
+        uses: "github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c" # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          # The Actions cache is too small to hold these dependencies for every branch
+          dependency-caching: false
+      - name: analyze
+        uses: "github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c" # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
