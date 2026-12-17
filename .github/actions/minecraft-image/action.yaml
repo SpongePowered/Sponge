@@ -1,10 +1,11 @@
 name: "Minecraft image"
 description: >-
   Restores the Minecraft files that the Gradle toolchains prepare (decompiled and patched sources, mappings, and so
-  on) from an image on ghcr.io, or saves them as one, so a build can skip preparing Minecraft. An image is tagged by
-  what decides that preparation (the Minecraft and loader versions, the toolchain plugin versions and the access
-  wideners), so any branch that prepares the same Minecraft restores it, while only api-N and update/* branches save.
-  A missing image only means that Gradle prepares Minecraft itself.
+  on), the dependencies Gradle downloads and its wrapper distribution from an image on ghcr.io, or saves them as one,
+  so a build can skip preparing Minecraft and downloading. An image is tagged by what decides its contents (the
+  Minecraft and loader versions, the toolchain plugin versions, the access wideners and the dependency and wrapper
+  versions), so any branch with the same ones restores it, while only api-N and update/* branches save. A missing
+  image only means that Gradle prepares Minecraft and downloads everything itself.
 
 inputs:
   mode:
@@ -46,13 +47,17 @@ runs:
         SAVE_BRANCHES: "${{ inputs.save-branches }}"
       run: |
         echo "restored=false" >> "$GITHUB_OUTPUT"
-        # What each platform's Gradle plugins prepare. gradle: is under ~/.gradle/caches, workspace: is in the checkout
+        # What each platform's Gradle plugins prepare. gradle: is under ~/.gradle/caches, home: is under ~/.gradle,
+        # workspace: is in the checkout
         case "$PLATFORM" in
           forge) paths="gradle:VanillaGradle gradle:forge_gradle gradle:minecraftforge workspace:forge/build/fg_cache" ;;
           neoforge) paths="gradle:VanillaGradle gradle:neoformruntime" ;;
           vanilla) paths="gradle:VanillaGradle" ;;
           *) echo "$PLATFORM has no image"; exit 0 ;;
         esac
+        # Downloaded dependencies and the wrapper distribution, which the Actions cache is too small to hold for
+        # every branch and platform
+        paths="$paths gradle:modules-2 home:wrapper/dists"
         image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sponge-ci-cache-$PLATFORM"
 
         # The tag covers only what decides what Minecraft preparation produces, so dependency bumps and build script
@@ -71,7 +76,7 @@ runs:
         esac
         inputs=$(
           # Bump the format when the image's contents change, so older images aren't restored into a new layout
-          echo "format 1: $paths"
+          echo "format 2: $paths"
           line gradle.properties '^minecraftVersion='
           line settings.gradle.kts 'org\.spongepowered\.gradle\.vanilla"\) version'
           case "$PLATFORM" in
@@ -80,6 +85,9 @@ runs:
           esac
           # The access wideners change the prepared Minecraft too; git's blob hashes stand for their contents
           git ls-files -s -- '*.accesswidener'
+          # Dependency verification lists every dependency, so these change whenever a download would
+          git ls-files -s -- gradle/verification-metadata.xml gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties
+          git -C SpongeAPI ls-files -s -- gradle/verification-metadata.xml gradle/libs.versions.toml 2> /dev/null || true
         )
         tag="${minecraft:-unknown}${loader:+-$loader}-$(printf '%s' "$inputs" | sha256sum | cut -c1-12)"
         tag=$(printf '%s' "$tag" | tr -c 'A-Za-z0-9_.-' '_')
@@ -114,12 +122,15 @@ runs:
         for entry in $paths; do
           case "$entry" in
             gradle:*) src="$HOME/.gradle/caches/${entry#gradle:}"; dst="$ctx/gradle-home/caches/${entry#gradle:}" ;;
+            home:*) src="$HOME/.gradle/${entry#home:}"; dst="$ctx/gradle-home/${entry#home:}" ;;
             workspace:*) src="$GITHUB_WORKSPACE/${entry#workspace:}"; dst="$ctx/workspace/${entry#workspace:}" ;;
           esac
           if [ -d "$src" ]; then mkdir -p "$(dirname "$dst")"; cp -a "$src" "$dst"; fi
         done
         # Client assets are large and no build step here uses them
         rm -rf "$ctx"/gradle-home/caches/*/assets "$ctx"/gradle-home/caches/*/v2/assets
+        # Lock files belong to the Gradle processes of this job
+        find "$ctx/gradle-home" -name '*.lock' -delete
         printf 'FROM scratch\nLABEL org.opencontainers.image.source="https://github.com/%s"\nCOPY gradle-home/ /gradle-home/\nCOPY workspace/ /workspace/\n' \
           "$GITHUB_REPOSITORY" > "$ctx/Dockerfile"
         SECONDS=0
