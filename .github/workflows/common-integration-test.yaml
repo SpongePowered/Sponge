@@ -18,11 +18,7 @@ jobs:
         java: [ 25 ]
     runs-on: "${{ matrix.os }}"
     steps:
-      - name: Check out repository to use the build.gradle.kts as a hash file
-        uses: "actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11" # v4.1.1
-        with:
-          path: code
-      - name: Download ${{ inputs.distribution }} libraries as an additional hash file
+      - name: Download ${{ inputs.distribution }} libraries, whose content keys the cache
         uses: "actions/download-artifact@c850b930e6ba138125429b7e5c93fc707a7f8427" # v4.1.4
         with:
           name: ${{ inputs.distribution }} installer libraries
@@ -34,9 +30,11 @@ jobs:
           java-version: "${{ matrix.java }}"
       - uses: "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
         with:
-          path: "${{ github.workspace}}/libraries"
-          key: "${{runner.os}}-${{matrix.java}}-it-libraries-${{ hashFiles('code/build.gradle.kts') }}-${{ github.workspace }}/code/libraries.json"
-          restore-keys: "${{runner.os}}-${{matrix.java}}-it-libraries-"
+          # A relative path and no runner.os in the key, so the three runners share one entry. Nothing but an exact
+          # match is restored, because an older entry's libraries would be saved again with the new ones
+          path: libraries
+          key: "${{ matrix.java }}-it-libraries-${{ hashFiles('code/libraries.json/**') }}"
+          enableCrossOsArchive: true
       - name: Download ${{ inputs.distribution }} server
         uses: "actions/download-artifact@c850b930e6ba138125429b7e5c93fc707a7f8427" # v4.1.4
         with:
