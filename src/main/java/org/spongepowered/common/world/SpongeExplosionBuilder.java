@@ -138,7 +138,8 @@ public class SpongeExplosionBuilder implements Explosion.Builder {
     @Override
     public SpongeExplosionBuilder reset() {
         this.location = null;
-        this.blockInteraction = null;
+        // A plugin that names no interaction gets an explosion that breaks blocks, as the builder gave it before api-14
+        this.blockInteraction = net.minecraft.world.level.Explosion.BlockInteraction.DESTROY;
         this.sourceExplosive = null;
         this.radius = 0;
         this.canCauseFire = false;

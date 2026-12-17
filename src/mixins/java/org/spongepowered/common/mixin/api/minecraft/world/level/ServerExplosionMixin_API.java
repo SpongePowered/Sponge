@@ -57,6 +57,11 @@ public abstract class ServerExplosionMixin_API implements Explosion {
     @Nullable private ServerLocation api$location;
 
     @Override
+    public ServerWorld world() {
+        return (ServerWorld) this.level;
+    }
+
+    @Override
     public ServerLocation location() {
         if (this.api$location == null) {
             this.api$location = ServerLocation.of((ServerWorld) this.level, VecHelper.toVector3d(this.center));
