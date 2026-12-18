@@ -28,10 +28,13 @@ import com.llamalad7.mixinextras.expression.Definition;
 import com.llamalad7.mixinextras.expression.Expression;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Cancellable;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalFloatRef;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.damagesource.DamageSource;
@@ -81,23 +84,32 @@ public abstract class PlayerMixin_Attack extends LivingEntityMixin_Damage implem
     @Definition(id = "getEnchantedDamage", method = "Lnet/minecraft/world/entity/player/Player;getEnchantedDamage(Lnet/minecraft/world/entity/Entity;FLnet/minecraft/world/damagesource/DamageSource;)F")
     @Expression("? = ? * (this.getEnchantedDamage(?, @(?), ?) - ?)")
     @ModifyExpressionValue(method = "attack", at = @At("MIXINEXTRAS:EXPRESSION"))
-    private float attack$firePreEvent(final float damage, @Local(argsOnly = true) final Entity target, @Local final DamageSource source, @Local final ItemStack weapon, final @Cancellable CallbackInfo ci) {
+    private float attack$firePreEvent(
+        final float damage,
+        @Local(argsOnly = true) final Entity target,
+        @Local final DamageSource source,
+        @Local final ItemStack weapon,
+        @Share("attackStrength") final LocalFloatRef attackStrength,
+        final @Cancellable CallbackInfo ci
+    ) {
         final SpongeAttackTracker tracker = SpongeAttackTracker.callAttackPreEvent((org.spongepowered.api.entity.Entity) target, source, damage, weapon);
         if (tracker == null) {
             ci.cancel();
             return damage;
         }
 
+        tracker.setAttackStrength(attackStrength.get());
         this.attack$trackers.addLast(tracker);
         return tracker.applyStartStep();
     }
 
     @ModifyExpressionValue(method = "attack", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Player;getAttackStrengthScale(F)F"))
-    private float attack$captureAttackStrength(final float value) {
-        final SpongeAttackTracker tracker = this.attack$tracker();
-        if (tracker != null) {
-            tracker.setAttackStrength(value);
-        }
+    private float attack$captureAttackStrength(
+        final float value,
+        @Share("attackStrength") final LocalFloatRef attackStrength
+    ) {
+        // The attack reads its strength before the Pre event makes the tracker, so the tracker takes it from here.
+        attackStrength.set(value);
         return value;
     }
 
@@ -209,11 +221,17 @@ public abstract class PlayerMixin_Attack extends LivingEntityMixin_Damage implem
         return tracker == null || !tracker.postEvent().isCancelled();
     }
 
-    @Inject(method = "attack", at = @At("RETURN"), slice = @Slice(
-        from = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Player;getEnchantedDamage(Lnet/minecraft/world/entity/Entity;FLnet/minecraft/world/damagesource/DamageSource;)F", ordinal = 0)
-    ))
-    private void attack$removeTracker(CallbackInfo ci) {
-        this.attack$trackers.removeLast();
+    @WrapMethod(method = "attack")
+    private void attack$removeTrackers(final Entity target, final Operation<Void> original) {
+        final int depth = this.attack$trackers.size();
+        try {
+            original.call(target);
+        } finally {
+            // Forge and NeoForge merge the returns before and after the push, so we remove back to the depth at entry.
+            while (this.attack$trackers.size() > depth) {
+                this.attack$trackers.removeLast();
+            }
+        }
     }
 
     @WrapOperation(method = {
