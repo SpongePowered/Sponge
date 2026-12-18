@@ -29,6 +29,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.damagesource.DamageContainer;
 import org.spongepowered.api.event.cause.entity.damage.DamageStepTypes;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -37,12 +38,12 @@ import org.spongepowered.asm.mixin.injection.Slice;
 import org.spongepowered.common.bridge.world.entity.TrackedDamageBridge;
 import org.spongepowered.common.event.cause.entity.damage.SpongeDamageTracker;
 
-import java.util.Stack;
+import java.util.Deque;
 
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityMixin_Neo_Damage implements TrackedDamageBridge {
 
-    @Shadow protected Stack<DamageContainer> damageContainers;
+    @Shadow @Final protected Deque<DamageContainer> damageContainers;
 
     @Shadow public abstract ItemStack shadow$getUseItem();
 

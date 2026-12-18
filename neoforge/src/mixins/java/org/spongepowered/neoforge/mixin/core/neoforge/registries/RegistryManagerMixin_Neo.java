@@ -29,36 +29,20 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.neoforged.neoforge.registries.RegistryManager;
-import net.neoforged.neoforge.registries.RegistrySnapshot;
 import org.spongepowered.api.Sponge;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.common.entity.SpongeEntityTypes;
 import org.spongepowered.common.launch.Launch;
 import org.spongepowered.common.launch.Lifecycle;
 import org.spongepowered.common.network.channel.SpongeChannelManager;
 import org.spongepowered.common.network.packet.SpongePacketHandler;
-import org.spongepowered.neoforge.accessor.neoforge.registries.RegistrySnapshotAccessor_Neo;
-
-import java.util.Map;
 
 @SuppressWarnings("UnstableApiUsage")
 @Mixin(RegistryManager.class)
 public class RegistryManagerMixin_Neo {
-
-    @Inject(method = "takeSnapshot", at = @At("RETURN"))
-    private static void neo$dontSendSpongeDataToClient(RegistryManager.SnapshotType snapshotType, CallbackInfoReturnable<Map<Identifier, RegistrySnapshot>> cir) {
-        if (snapshotType != RegistryManager.SnapshotType.SYNC_TO_CLIENT) {
-            return;
-        }
-
-        for (RegistrySnapshot snapshot : cir.getReturnValue().values()) {
-            ((RegistrySnapshotAccessor_Neo) snapshot).accessor$ids().values().removeIf(loc -> loc.getNamespace().equals("sponge"));
-        }
-    }
 
     @Inject(method = "postRegisterEvent", at = @At("TAIL"))
     private static void neo$registerSpongeTypesLast(

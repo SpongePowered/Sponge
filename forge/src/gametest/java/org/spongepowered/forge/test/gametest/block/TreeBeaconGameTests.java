@@ -29,6 +29,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -42,8 +43,6 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.util.BlockSnapshot;
-import net.minecraftforge.common.util.Result;
-import net.minecraftforge.event.level.BlockFeatureGrowEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -71,16 +70,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
  * Traces what Sponge makes of Astral Sorcery's Tree Beacon, as its 1.21.1 NeoForge branch would run on Forge, which
  * turns a sapling growing near it into a tree of translucent blocks that it harvests over time. The beacon's block
- * entity tick registers a handler for Forge's sapling grow event. When a sapling in range grows, the handler simulates
- * the tree with block snapshot capture and reverts it, puts a translucent block at every captured log and leaf and the
- * real block at any other captured position, and denies the growth. Later block entity ticks harvest a component: its
- * drops pop out above the beacon and its translucent block is removed.
+ * entity tick registers a handler for the loader's sapling grow event. When a sapling in range grows, the handler
+ * simulates the tree with block snapshot capture and reverts it, puts a translucent block at every captured log and
+ * leaf and the real block at any other captured position, and denies the growth. Later block entity ticks harvest a
+ * component: its drops pop out above the beacon and its translucent block is removed.
  *
  * <p>The handler and the capture follow Astral's {@code TileTreeBeacon}, {@code TreeGrowUtil} and
  * {@code BlockUtil#captureLevelChanges} step for step. Glass stands in for the translucent tree block and a beacon
@@ -88,16 +86,17 @@ import java.util.stream.Collectors;
  * random tick and the beacon's block entity tick go through the same Sponge wrappers the server ticks them with. The
  * whole trace is logged, and kept in the failure message.</p>
  *
- * <p>Forge 1.21.1 fires its sapling grow event only where a 2x2 of saplings grows a mega tree, not for a single
- * sapling, so the beacon here turns a dark oak, which only grows from a 2x2, instead of the oak of the NeoForge
- * test.</p>
+ * <p>Forge removed its sapling grow event in 68.0.0, so a mod has to hook the growth itself. The sapling's random
+ * tick here runs the handler in place of that hook and grows the tree only if the handler leaves the growth alone.
+ * The beacon turns a dark oak, grown from a 2x2 of saplings, as it did while Forge fired the event only for mega
+ * trees.</p>
  */
 @GameTestGroup("tree_beacon")
 public final class TreeBeaconGameTests {
 
     private static final Logger LOGGER = LogManager.getLogger("sponge");
     private static final BlockPos SAPLING = new BlockPos(2, 1, 2);
-    // Forge fires its grow event only for the 2x2 mega tree, so the beacon gets a dark oak, grown from this corner
+    // The beacon gets a dark oak, grown from this corner of its 2x2
     private static final List<BlockPos> SAPLINGS = List.of(
         TreeBeaconGameTests.SAPLING,
         TreeBeaconGameTests.SAPLING.east(),
@@ -211,7 +210,13 @@ public final class TreeBeaconGameTests {
             state,
             sapling,
             level.getRandom(),
-            () -> ((SaplingBlock) state.getBlock()).advanceTree(level, sapling, state, level.getRandom())
+            () -> {
+                // The handler runs where a mod's own hook into the growth would
+                beacon.onGrow(level, sapling, level.getRandom());
+                if (!beacon.cancelledGrowth) {
+                    ((SaplingBlock) state.getBlock()).advanceTree(level, sapling, state, level.getRandom());
+                }
+            }
         );
     }
 
@@ -322,12 +327,8 @@ public final class TreeBeaconGameTests {
         private final Map<BlockPos, BlockState> components = new LinkedHashMap<>();
         private final List<SpongeChange> changes = new ArrayList<>();
         private final List<SpongeSpawn> spawns = new ArrayList<>();
-        private final Consumer<BlockFeatureGrowEvent> growth = this::onGrow;
-        private net.minecraftforge.eventbus.api.listener.@Nullable EventListener growthListener;
         private final EventListener<ChangeBlockEvent.All> blockChanges = this::onBlockChanges;
         private final EventListener<SpawnEntityEvent> entitySpawns = this::onEntitySpawns;
-        // Astral's flag that keeps the handler out of the growth it simulates
-        private boolean simulating;
         private boolean cancelledGrowth;
         private @Nullable BlockPos harvested;
 
@@ -339,16 +340,11 @@ public final class TreeBeaconGameTests {
         }
 
         void listen() {
-            this.growthListener = BlockFeatureGrowEvent.BUS.addListener(this.growth);
             SpongeGameTests.listen(ChangeBlockEvent.All.class, this.blockChanges);
             SpongeGameTests.listen(SpawnEntityEvent.class, this.entitySpawns);
         }
 
         void stop() {
-            if (this.growthListener != null) {
-                BlockFeatureGrowEvent.BUS.removeListener(this.growthListener);
-                this.growthListener = null;
-            }
             Sponge.eventManager().unregisterListeners(this.blockChanges);
             Sponge.eventManager().unregisterListeners(this.entitySpawns);
         }
@@ -363,50 +359,37 @@ public final class TreeBeaconGameTests {
         }
 
         // TileTreeBeacon#setupTreeGrowthHandler, run by TreeGrowUtil#onGrow for a sapling in range
-        private void onGrow(final BlockFeatureGrowEvent event) {
-            if (this.simulating
-                || !(event.getLevel() instanceof final ServerLevel level)
-                || !event.getPos().equals(this.sapling)
-            ) {
-                return;
-            }
-            this.simulating = true;
-            try {
-                this.trace("Forge BlockFeatureGrowEvent at " + this.relative(event.getPos())
-                    + ", the handler simulates the tree");
-                final List<BlockSnapshot> simulated = TreeBeaconGameTests.captureLevelChanges(
+        void onGrow(final ServerLevel level, final BlockPos pos, final RandomSource random) {
+            this.trace("growth of the sapling at " + this.relative(pos) + ", the handler simulates the tree");
+            final List<BlockSnapshot> simulated = TreeBeaconGameTests.captureLevelChanges(
+                level,
+                () -> TreeGrower.DARK_OAK.growTree(
                     level,
-                    () -> TreeGrower.DARK_OAK.growTree(
-                        level,
-                        level.getChunkSource().getGenerator(),
-                        event.getPos(),
-                        level.getBlockState(event.getPos()),
-                        event.getRandomSource()
-                    )
-                );
-                final long leftOver = simulated.stream()
-                    .filter(snapshot -> !level.getBlockState(snapshot.getPos()).isAir())
-                    .count();
-                this.trace("simulated " + simulated.size() + " positions, of which " + leftOver
-                    + " are not air after the revert");
-                for (final BlockSnapshot snapshot : simulated) {
-                    final BlockState grown = snapshot.getReplacedBlock();
-                    // Reset blocks the beacon does not capture
-                    if (level.getBlockEntity(snapshot.getPos()) != null || !TreeBeaconGameTests.isTreePart(grown)) {
-                        level.setBlock(snapshot.getPos(), grown, Block.UPDATE_CLIENTS);
-                        this.trace("real " + TreeBeaconGameTests.name(grown) + " set at "
-                            + this.relative(snapshot.getPos()));
-                        continue;
-                    }
-                    level.setBlock(snapshot.getPos(), TreeBeaconGameTests.TRANSLUCENT, Block.UPDATE_CLIENTS);
-                    this.components.put(snapshot.getPos(), grown);
+                    level.getChunkSource().getGenerator(),
+                    pos,
+                    level.getBlockState(pos),
+                    random
+                )
+            );
+            final long leftOver = simulated.stream()
+                .filter(snapshot -> !level.getBlockState(snapshot.getPos()).isAir())
+                .count();
+            this.trace("simulated " + simulated.size() + " positions, of which " + leftOver
+                + " are not air after the revert");
+            for (final BlockSnapshot snapshot : simulated) {
+                final BlockState grown = snapshot.getReplacedBlock();
+                // Reset blocks the beacon does not capture
+                if (level.getBlockEntity(snapshot.getPos()) != null || !TreeBeaconGameTests.isTreePart(grown)) {
+                    level.setBlock(snapshot.getPos(), grown, Block.UPDATE_CLIENTS);
+                    this.trace("real " + TreeBeaconGameTests.name(grown) + " set at "
+                        + this.relative(snapshot.getPos()));
+                    continue;
                 }
-                this.trace(this.components.size() + " translucent blocks set, growth cancelled");
-                event.setResult(Result.DENY);
-                this.cancelledGrowth = true;
-            } finally {
-                this.simulating = false;
+                level.setBlock(snapshot.getPos(), TreeBeaconGameTests.TRANSLUCENT, Block.UPDATE_CLIENTS);
+                this.components.put(snapshot.getPos(), grown);
             }
+            this.trace(this.components.size() + " translucent blocks set, growth cancelled");
+            this.cancelledGrowth = true;
         }
 
         // TileTreeBeacon#doHavestCycle for one component, with the drops of TileTreeBeacon#doHarvest

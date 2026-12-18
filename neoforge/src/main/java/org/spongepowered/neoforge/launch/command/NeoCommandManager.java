@@ -84,7 +84,9 @@ public final class NeoCommandManager extends SpongeCommandManager {
 
         // Relocated from Commands (injection short circuits it there). Vanilla's parse results are the
         // dispatcher's with another type parameter, as SpongeBoxDispatcher hands them out.
-        final CommandEvent event = new CommandEvent(new ParseBox.Result(original, (ParseResults) parseResults));
+        final CommandEvent event = new CommandEvent(
+            (CommandSourceStack) cause,
+            new ParseBox.Result(original, (ParseResults) parseResults));
         if (NeoForge.EVENT_BUS.post(event).isCanceled()) {
             if (event.getException() != null) {
                 Throwables.throwIfUnchecked(event.getException());

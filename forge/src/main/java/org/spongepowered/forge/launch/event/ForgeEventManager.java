@@ -25,7 +25,6 @@
 package org.spongepowered.forge.launch.event;
 
 import com.google.inject.Singleton;
-import net.minecraftforge.common.EventBusMigrationHelper;
 import net.minecraftforge.eventbus.internal.Event;
 import org.spongepowered.common.event.manager.RegisteredListener;
 import org.spongepowered.common.event.manager.SpongeEventManager;
@@ -36,8 +35,6 @@ import java.util.List;
 
 @Singleton
 public final class ForgeEventManager extends SpongeEventManager {
-    private final EventBusMigrationHelper INSTANCE = EventBusMigrationHelper.INSTANCE;
-
     @Override
     public boolean post(final org.spongepowered.api.event.Event event) {
 //        final SpongeEventBridge_Forge eventBridge = ((SpongeEventBridge_Forge) event);

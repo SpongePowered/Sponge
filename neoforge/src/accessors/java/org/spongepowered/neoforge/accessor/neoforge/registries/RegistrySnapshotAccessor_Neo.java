@@ -28,11 +28,19 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import net.minecraft.resources.Identifier;
 import net.neoforged.neoforge.registries.RegistrySnapshot;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.gen.Accessor;
+import org.spongepowered.asm.mixin.gen.Invoker;
+import org.spongepowered.common.UntransformedInvokerError;
+
+import java.util.Map;
 
 @Mixin(RegistrySnapshot.class)
 public interface RegistrySnapshotAccessor_Neo {
 
-    @Accessor("ids")
-    Int2ObjectSortedMap<Identifier> accessor$ids();
+    @Invoker("<init>")
+    static RegistrySnapshot invoker$new(
+        final Int2ObjectSortedMap<Identifier> ids,
+        final Map<Identifier, Identifier> aliases
+    ) {
+        throw new UntransformedInvokerError();
+    }
 }

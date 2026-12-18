@@ -17,6 +17,7 @@
     "neoforge.event.entity.EntityTravelToDimensionEventMixin_Neo",
     "neoforge.event.entity.player.PlayerEvent_PlayerChangedDimensionEventMixin_Neo",
     "neoforge.internal.BrandingControlMixin_Neo",
+    "neoforge.network.configuration.SyncRegistriesMixin_Neo",
     "neoforge.registries.RegistryManagerMixin_Neo",
     "network.ConnectionMixin_Neo",
     "network.protocol.common.ClientboundCustomPayloadPacketMixin_Neo",

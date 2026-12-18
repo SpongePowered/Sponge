@@ -44,14 +44,26 @@ import org.spongepowered.common.network.packet.SpongePacketHandler;
 @Mixin(GameData.class)
 public class GameDataMixin_Forge {
 
-    @Inject(method = "postRegisterEvents", at = @At(value = "INVOKE", target = "Lnet/minecraftforge/fml/ModLoader;postEventWrapContainerInModOrder(Lnet/minecraftforge/fml/event/IModBusEvent;)V", shift = At.Shift.AFTER))
-    private static void forge$registerSpongeTypesLast(final CallbackInfo ci, @Nullable @Local final Registry<?> vanillaRegistry) {
+    // Forge runs this once for the server registries and once more for the client's
+    @Inject(
+        method = "postRegisterEvents(Lnet/minecraft/core/Registry;Ljava/util/Set;Ljava/util/List;)V",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraftforge/fml/ModLoader;postEventWrapContainerInModOrder(Lnet/minecraftforge/fml/event/IModBusEvent;)V",
+            shift = At.Shift.AFTER
+        )
+    )
+    private static void forge$registerSpongeTypesLast(
+        final CallbackInfo ci,
+        // The root registry parameter is the first local of this type
+        @Nullable @Local(ordinal = 1) final Registry<?> vanillaRegistry
+    ) {
         if (vanillaRegistry != null && Registries.ENTITY_TYPE.equals(vanillaRegistry.key())) {
             SpongeEntityTypes.register((Registry<EntityType<?>>) vanillaRegistry);
         }
     }
 
-    @Inject(method = "postRegisterEvents", at = @At("HEAD"))
+    @Inject(method = "postRegisterEvents()V", at = @At("HEAD"))
     private static void forge$onRegisterEvents(final CallbackInfo ci) {
         final Lifecycle lifecycle = Launch.instance().lifecycle();
         lifecycle.callConstructEvent();

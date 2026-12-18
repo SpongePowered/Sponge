@@ -10,7 +10,6 @@
     "commands.CommandsMixin_Forge",
     "commands.SuggestionBoxMixin_Forge",
     "minecraftforge.ForgeHooksMixin_Forge",
-    "minecraftforge.MinecraftForgeMixin_Forge",
     "minecraftforge.internal.BrandingControlMixin_Forge",
     "minecraftforge.registries.ForgeRegistryMixin_Forge",
     "minecraftforge.registries.GameDataMixin_Forge",

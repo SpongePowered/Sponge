@@ -26,13 +26,11 @@ package org.spongepowered.forge;
 
 import com.google.inject.Inject;
 import net.minecraft.client.Minecraft;
-import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.EntityAttributeCreationEvent;
 import net.minecraftforge.event.server.ServerAboutToStartEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.bus.BusGroup;
-import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import org.apache.logging.log4j.LogManager;
@@ -66,8 +64,10 @@ public final class SpongeForge {
         FMLClientSetupEvent.getBus(group).addListener(this::onClientSetup);
         EntityAttributeCreationEvent.BUS.addListener(this::onEntityAttributeCreationEvent);
 
-        // annotation events, for non-FML things
-        MinecraftForge.EVENT_BUS.register(this);
+        // non-FML things
+        ServerAboutToStartEvent.BUS.addListener(this::onServerAboutToStart);
+        ServerStartedEvent.BUS.addListener(this::onServerStarted);
+        ServerStoppingEvent.BUS.addListener(this::onServerStoppingEvent);
 
         // Set platform hooks as required
         PlatformHooks.INSTANCE.setEventHooks(new ForgeEventHooks());
@@ -88,7 +88,6 @@ public final class SpongeForge {
         lifecycle.callStartingEngineEvent(minecraft);
     }
 
-    @SubscribeEvent
     public void onServerAboutToStart(final ServerAboutToStartEvent event) {
         // Save config now that registries have been initialized
         ConfigHandle.setSaveSuppressed(false);
@@ -99,7 +98,6 @@ public final class SpongeForge {
         lifecycle.callStartingEngineEvent((Server) event.getServer());
     }
 
-    @SubscribeEvent
     public void onServerStarted(final ServerStartedEvent event) {
         final Lifecycle lifecycle = Launch.instance().lifecycle();
         lifecycle.callStartedEngineEvent((Server) event.getServer());
@@ -107,7 +105,6 @@ public final class SpongeForge {
         lifecycle.callLoadedGameEvent();
     }
 
-    @SubscribeEvent
     public void onServerStoppingEvent(final ServerStoppingEvent event) {
         final Lifecycle lifecycle = Launch.instance().lifecycle();
         lifecycle.callStoppingEngineEvent((Server) event.getServer());
