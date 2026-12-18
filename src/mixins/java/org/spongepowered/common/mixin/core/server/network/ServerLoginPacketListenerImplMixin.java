@@ -25,6 +25,7 @@
 package org.spongepowered.common.mixin.core.server.network;
 
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import net.minecraft.DefaultUncaughtExceptionHandler;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
@@ -53,10 +54,12 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.common.SpongeCommon;
+import org.spongepowered.common.accessor.network.ConnectionAccessor;
 import org.spongepowered.common.adventure.SpongeAdventure;
 import org.spongepowered.common.bridge.network.ConnectionBridge;
 import org.spongepowered.common.bridge.network.ServerLoginPacketListenerImplBridge;
 import org.spongepowered.common.bridge.server.players.PlayerListBridge;
+import org.spongepowered.common.network.ChannelAttributes;
 import org.spongepowered.common.network.SpongeEngineConnection;
 import org.spongepowered.common.network.channel.ConnectionUtil;
 import org.spongepowered.common.network.channel.SpongeChannelManager;
@@ -205,6 +208,13 @@ public abstract class ServerLoginPacketListenerImplMixin implements ServerLoginP
 
         this.impl$changeNegotiationPhase(ServerLoginPacketListenerImplMixin.NEGOTIATION_HANDSHAKE, ServerLoginPacketListenerImplMixin.HANDSHAKE_NOT_STARTED);
         this.state = ServerLoginPacketListenerImpl.State.NEGOTIATING;
+    }
+
+    // Protocol translators change the handshake version, but the client signs the key exchange with its own
+    @ModifyExpressionValue(method = "handleHello", at = @At(value = "INVOKE", target = "Lnet/minecraft/WorldVersion;protocolVersion()I"))
+    private int impl$useKeyExchangeProtocolVersion(final int protocolVersion) {
+        final Integer keyExchangeProtocolVersion = ((ConnectionAccessor) this.connection).accessor$channel().attr(ChannelAttributes.KEY_EXCHANGE_PROTOCOL_VERSION).get();
+        return keyExchangeProtocolVersion != null ? keyExchangeProtocolVersion : protocolVersion;
     }
 
     // Runs vanilla's authenticator on the login thread pool instead of a new thread per login
