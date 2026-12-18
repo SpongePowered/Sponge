@@ -75,7 +75,6 @@ import org.spongepowered.api.adventure.SpongeComponents;
 import org.spongepowered.api.command.CommandCause;
 import org.spongepowered.api.registry.DefaultedRegistryReference;
 import org.spongepowered.api.util.Tristate;
-import org.spongepowered.common.bridge.adventure.BossBarBridge;
 import org.spongepowered.common.bridge.world.BossEventBridge;
 
 import java.text.MessageFormat;
@@ -339,7 +338,7 @@ public final class SpongeAdventure {
     }
 
     public static ServerBossEvent asVanillaServer(final BossBar bar) {
-        return ((BossBarBridge) bar).bridge$asVanillaServerBar();
+        return SpongeBossBarImplementation.get(bar).vanillaServerBar();
     }
 
     public static BossEvent.BossBarColor asVanilla(final BossBar.Color color) {

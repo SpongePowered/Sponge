@@ -13,7 +13,6 @@
     "advancements.CriterionTrigger_ListenerMixin",
     "advancements.DisplayInfoMixin",
     "adventure.KeyMixin",
-    "adventure.bossbar.HackyBossBarPlatformBridgeMixin",
     "adventure.chat.SignedMessageMixin",
     "adventure.impl.MinecraftClientAudiencesImpl$BuilderMixin",
     "adventure.impl.MinecraftServerAudiencesImpl$BuilderMixin",

@@ -28,12 +28,12 @@ import net.kyori.adventure.bossbar.BossBar;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.BossEvent;
+import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.common.adventure.SpongeAdventure;
-import org.spongepowered.common.bridge.adventure.BossBarBridge;
 import org.spongepowered.common.bridge.world.BossEventBridge;
 
 @Mixin(BossEvent.class)
@@ -47,10 +47,10 @@ public abstract class BossEventMixin implements BossEventBridge {
     @Shadow protected boolean playBossMusic;
     @Shadow protected boolean createWorldFog;
 
-    protected BossBar impl$adventure;
+    protected @MonotonicNonNull BossBar impl$adventure;
 
     @Override
-    public void bridge$copy(final BossBar adventure) {
+    public void bridge$copyFlagsFrom(final BossBar adventure) {
         this.darkenScreen = adventure.hasFlag(BossBar.Flag.DARKEN_SCREEN);
         this.playBossMusic = adventure.hasFlag(BossBar.Flag.PLAY_BOSS_MUSIC);
         this.createWorldFog = adventure.hasFlag(BossBar.Flag.CREATE_WORLD_FOG);
@@ -66,8 +66,6 @@ public abstract class BossEventMixin implements BossEventBridge {
                 SpongeAdventure.asAdventure(this.overlay),
                 SpongeAdventure.asAdventureFlags(this.darkenScreen, this.playBossMusic, this.createWorldFog)
             ));
-            ((BossBarBridge) this.impl$adventure).bridge$setVanilla((BossEvent) (Object) this);
-            ((BossBarBridge) this.impl$adventure).bridge$assignImplementation();
         }
         return this.impl$adventure;
     }

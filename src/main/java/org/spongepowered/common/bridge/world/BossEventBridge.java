@@ -28,12 +28,8 @@ import net.kyori.adventure.bossbar.BossBar;
 import net.minecraft.server.level.ServerPlayer;
 
 public interface BossEventBridge {
-    /**
-     * Update this bar's info from its adventure equivalent.
-     *
-     * @param adventure adventure boss bar
-     */
-    void bridge$copy(BossBar adventure);
+
+    void bridge$copyFlagsFrom(BossBar adventure);
 
     BossBar bridge$asAdventure();
 

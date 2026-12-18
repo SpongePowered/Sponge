@@ -39,6 +39,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.common.adventure.SpongeAdventure;
+import org.spongepowered.common.adventure.SpongeBossBarImplementation;
 import org.spongepowered.common.bridge.world.entity.player.PlayerBridge;
 import org.spongepowered.common.mixin.core.world.BossEventMixin;
 
@@ -60,6 +61,7 @@ public abstract class ServerBossEventMixin extends BossEventMixin implements Bos
     public void bridge$setAdventure(final BossBar adventure) {
         super.bridge$setAdventure(adventure);
         adventure.addListener(this);
+        SpongeBossBarImplementation.get(this.impl$adventure).setVanillaServerBar((ServerBossEvent) (Object) this);
 
         // Apply invalid data where possible, avoid sameness checks
         this.name = null;

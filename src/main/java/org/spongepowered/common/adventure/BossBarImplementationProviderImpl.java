@@ -26,36 +26,13 @@ package org.spongepowered.common.adventure;
 
 import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.bossbar.BossBarImplementation;
-import net.kyori.adventure.bossbar.BossBarViewer;
 import org.checkerframework.checker.nullness.qual.NonNull;
-import org.spongepowered.api.entity.living.player.server.ServerPlayer;
-
-import java.util.Collection;
 
 @SuppressWarnings("UnstableApiUsage") // permitted provider
 public final class BossBarImplementationProviderImpl implements BossBarImplementation.Provider {
 
-    public static void assignImplementation(final BossBar bar) {
-        // Triggers BossBarImplementation field assigning in BossBarImpl
-        BossBarImplementation.get(bar, BossBarImplementation.class);
-    }
-
     @Override
     public @NonNull BossBarImplementation create(final @NonNull BossBar bar) {
-        return new BossBarImplementationImpl(bar);
-    }
-
-    private static final class BossBarImplementationImpl implements BossBarImplementation {
-
-        private final Collection<? extends BossBarViewer> unmodifiableViewers;
-
-        private BossBarImplementationImpl(final @NonNull BossBar bar) {
-            this.unmodifiableViewers = (Collection<ServerPlayer>) (Object) SpongeAdventure.asVanillaServer(bar).getPlayers();
-        }
-
-        @Override
-        public @NonNull Iterable<? extends BossBarViewer> viewers() {
-            return this.unmodifiableViewers;
-        }
+        return new SpongeBossBarImplementation(bar);
     }
 }
