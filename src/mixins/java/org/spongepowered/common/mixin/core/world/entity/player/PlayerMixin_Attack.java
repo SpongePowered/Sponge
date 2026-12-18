@@ -26,6 +26,7 @@ package org.spongepowered.common.mixin.core.world.entity.player;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Cancellable;
@@ -211,11 +212,17 @@ public abstract class PlayerMixin_Attack extends LivingEntityMixin_Damage implem
         return tracker == null || !tracker.postEvent().isCancelled();
     }
 
-    @Inject(method = "attack", at = @At("RETURN"), slice = @Slice(
-        from = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Player;getEnchantedDamage(Lnet/minecraft/world/entity/Entity;FLnet/minecraft/world/damagesource/DamageSource;)F", ordinal = 0)
-    ))
-    private void attack$removeTracker(CallbackInfo ci) {
-        this.attack$trackers.removeLast();
+    @WrapMethod(method = "attack")
+    private void attack$removeTrackers(final Entity target, final Operation<Void> original) {
+        final int depth = this.attack$trackers.size();
+        try {
+            original.call(target);
+        } finally {
+            // Forge and NeoForge merge the returns before and after the push, so we remove back to the depth at entry.
+            while (this.attack$trackers.size() > depth) {
+                this.attack$trackers.removeLast();
+            }
+        }
     }
 
     @WrapOperation(method = "attack",
