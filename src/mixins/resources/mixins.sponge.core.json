@@ -16,6 +16,7 @@
     "adventure.chat.SignedMessageMixin",
     "adventure.impl.MinecraftClientAudiencesImpl$BuilderMixin",
     "adventure.impl.MinecraftServerAudiencesImpl$BuilderMixin",
+    "adventure.impl.ServerPlayerAudienceMixin",
     "adventure.impl.WrappedComponentMixin",
     "block.BedBlockMixin",
     "block.BlockMixin",

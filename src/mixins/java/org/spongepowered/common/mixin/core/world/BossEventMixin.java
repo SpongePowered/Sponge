@@ -75,11 +75,6 @@ public abstract class BossEventMixin implements BossEventBridge {
         this.impl$adventure = adventure;
     }
 
-    @Override
-    public void bridge$replacePlayer(final ServerPlayer oldPlayer, final ServerPlayer newPlayer) {
-        // no-op
-    }
-
     // Redirect setters
     @Redirect(method = "setName", at = @At(value = "FIELD", target = "Lnet/minecraft/world/BossEvent;name:Lnet/minecraft/network/chat/Component;"))
     private void adventureName(final BossEvent $this, final Component name) {

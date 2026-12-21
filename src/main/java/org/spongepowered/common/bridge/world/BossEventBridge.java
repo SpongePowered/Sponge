@@ -25,7 +25,6 @@
 package org.spongepowered.common.bridge.world;
 
 import net.kyori.adventure.bossbar.BossBar;
-import net.minecraft.server.level.ServerPlayer;
 
 public interface BossEventBridge {
 
@@ -34,6 +33,4 @@ public interface BossEventBridge {
     BossBar bridge$asAdventure();
 
     void bridge$setAdventure(BossBar adventure);
-
-    void bridge$replacePlayer(ServerPlayer oldPlayer, ServerPlayer newPlayer);
 }

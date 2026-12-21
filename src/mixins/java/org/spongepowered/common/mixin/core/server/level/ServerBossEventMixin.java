@@ -25,6 +25,7 @@
 package org.spongepowered.common.mixin.core.server.level;
 
 import net.kyori.adventure.bossbar.BossBar;
+import net.kyori.adventure.platform.modcommon.MinecraftAudiences;
 import net.kyori.adventure.text.Component;
 import net.minecraft.network.protocol.game.ClientboundBossEventPacket;
 import net.minecraft.server.level.ServerBossEvent;
@@ -40,14 +41,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.common.adventure.SpongeAdventure;
 import org.spongepowered.common.adventure.SpongeBossBarImplementation;
+import org.spongepowered.common.bridge.world.ServerBossEventBridge;
 import org.spongepowered.common.bridge.world.entity.player.PlayerBridge;
 import org.spongepowered.common.mixin.core.world.BossEventMixin;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
 
 @Mixin(ServerBossEvent.class)
-public abstract class ServerBossEventMixin extends BossEventMixin implements BossBar.Listener {
+public abstract class ServerBossEventMixin extends BossEventMixin implements BossBar.Listener, ServerBossEventBridge {
 
     private static final float EPSILON = 1e-2f;
 
@@ -56,6 +61,9 @@ public abstract class ServerBossEventMixin extends BossEventMixin implements Bos
     @Shadow protected abstract void broadcast(Function<BossEvent, ClientboundBossEventPacket> var1);
     @Shadow @Final private Set<ServerPlayer> players;
     @Shadow private boolean visible;
+    @Shadow public abstract void shadow$addPlayer(ServerPlayer player);
+
+    private final Map<UUID, MinecraftAudiences> adventureControllers = new HashMap<>();
 
     @Override
     public void bridge$setAdventure(final BossBar adventure) {
@@ -73,12 +81,18 @@ public abstract class ServerBossEventMixin extends BossEventMixin implements Bos
 
     @Override
     public void bridge$replacePlayer(final ServerPlayer oldPlayer, final ServerPlayer newPlayer) {
-        super.bridge$replacePlayer(oldPlayer, newPlayer);
         if (this.players.remove(oldPlayer)) {
             this.players.add(newPlayer);
             ((PlayerBridge) oldPlayer).bridge$removeActiveBossBar(this.bridge$asAdventure());
             ((PlayerBridge) newPlayer).bridge$addActiveBossBar(this.bridge$asAdventure());
         }
+    }
+
+    @Override
+    public void bridge$addPlayer(final ServerPlayer player, final MinecraftAudiences adventureController) {
+        // TODO render bar name per player using controller
+        this.adventureControllers.put(player.getUUID(), adventureController);
+        this.shadow$addPlayer(player);
     }
 
     @Inject(method = "setDarkenScreen", at = @At("HEAD"))

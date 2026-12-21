@@ -132,7 +132,7 @@ import org.spongepowered.common.bridge.data.TransientBridge;
 import org.spongepowered.common.bridge.permissions.SubjectBridge;
 import org.spongepowered.common.bridge.server.ServerScoreboardBridge;
 import org.spongepowered.common.bridge.server.level.ServerPlayerBridge;
-import org.spongepowered.common.bridge.world.BossEventBridge;
+import org.spongepowered.common.bridge.world.ServerBossEventBridge;
 import org.spongepowered.common.bridge.world.entity.player.BedLocationHolderBridge;
 import org.spongepowered.common.bridge.world.entity.player.PlayerBridge;
 import org.spongepowered.common.data.DataUtil;
@@ -569,7 +569,7 @@ public abstract class ServerPlayerMixin extends PlayerMixin implements SubjectBr
         this.impl$viewDistance = ((ServerPlayerBridge) oldPlayer).bridge$getViewDistance();
 
         // Update boss bars
-        SpongeAdventure.forEachBossBar(bar -> ((BossEventBridge) bar).bridge$replacePlayer(oldPlayer, (net.minecraft.server.level.ServerPlayer) (Object) this));
+        SpongeAdventure.forEachBossBar(bar -> ((ServerBossEventBridge) bar).bridge$replacePlayer(oldPlayer, (net.minecraft.server.level.ServerPlayer) (Object) this));
 
         ((ServerPlayerBridge) oldPlayer).bridge$removeScoreboardOnRespawn();
         ((ServerPlayerBridge) this).bridge$setScoreboardOnRespawn(((ServerPlayer) oldPlayer).scoreboard());

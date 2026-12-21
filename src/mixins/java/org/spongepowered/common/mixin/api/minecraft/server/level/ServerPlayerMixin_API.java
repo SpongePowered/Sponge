@@ -299,26 +299,6 @@ public abstract class ServerPlayerMixin_API extends PlayerMixin_API implements S
         return values;
     }
 
-    // Audience
-
-    @Override
-    public void showBossBar(final BossBar bar) {
-        if (this.impl$isFake) {
-            return;
-        }
-        final ServerBossEvent vanilla = SpongeAdventure.asVanillaServer(Objects.requireNonNull(bar, "bar"));
-        vanilla.addPlayer((net.minecraft.server.level.ServerPlayer) (Object) this);
-    }
-
-    @Override
-    public void hideBossBar(final BossBar bar) {
-        if (this.impl$isFake) {
-            return;
-        }
-        final ServerBossEvent vanilla = SpongeAdventure.asVanillaServer(Objects.requireNonNull(bar, "bar"));
-        vanilla.removePlayer((net.minecraft.server.level.ServerPlayer) (Object) this);
-    }
-
     @Override
     public @NonNull Locale locale() {
         return ((ServerPlayerBridge) this).bridge$getLanguage();
