@@ -89,6 +89,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -176,6 +177,49 @@ public final class SpongeLevelDataGameTests {
             loads,
             SpongeLevelDataGameTests.finished(helper, saved)
         ));
+    }
+
+    // A moved world loads by its new key with what it was unloaded with. The server only saves its dimension under that
+    // key, since it loads every dimension it saved on its next start, and creates the ones that have no files
+    @GameTest(maxTicks = SpongeLevelDataGameTests.MAX_TICKS)
+    void movedWorldReplacesItsOldKey(final GameTestHelper helper) {
+        final ResourceKey key = ResourceKey.sponge("gametest_move_from");
+        final ResourceKey movedKey = ResourceKey.sponge("gametest_move_to");
+        final MinecraftServer server = helper.getLevel().getServer();
+        final WorldManager manager = Sponge.server().worldManager();
+        final List<Loaded> loads = SpongeLevelDataGameTests.loads(movedKey);
+        final List<Set<ResourceKey>> saved = new ArrayList<>();
+        final Runnable save = () -> saved.add(SpongeLevelDataGameTests.savedDimensions(server, key, movedKey));
+
+        final CompletableFuture<Properties> moved = manager.deleteWorld(movedKey)
+            .thenCompose($ -> SpongeLevelDataGameTests.create(key))
+            .thenApplyAsync(created -> {
+                SpongeLevelDataGameTests.change(created.properties());
+                save.run();
+                return created;
+            }, server)
+            .thenCompose(created -> manager.moveWorld(key, movedKey).thenApply($ -> Properties.of(created.properties())))
+            .thenCompose(properties -> CompletableFuture.runAsync(save, server)
+                .thenCompose($ -> SpongeLevelDataGameTests.load(movedKey))
+                .thenRunAsync(save, server)
+                .thenCompose($ -> SpongeLevelDataGameTests.unload(movedKey))
+                .thenCompose($ -> manager.deleteWorld(movedKey))
+                .thenRunAsync(save, server)
+                .thenApply($ -> properties));
+
+        helper.succeedWhen(() -> {
+            final Properties properties = SpongeLevelDataGameTests.finished(helper, moved);
+            GameTestAssertions.assertTrue(
+                helper,
+                loads.equals(List.of(new Loaded(true, properties))),
+                "The moved world was loaded " + loads + " rather than once, with " + properties
+            );
+            GameTestAssertions.assertTrue(
+                helper,
+                saved.equals(List.of(Set.of(key), Set.of(movedKey), Set.of(movedKey), Set.of())),
+                "After the world was created, moved, loaded and deleted, the server had saved " + saved
+            );
+        });
     }
 
     // Saving the properties of an unloaded world writes them to that world, not over the default world's level.dat
@@ -597,6 +641,15 @@ public final class SpongeLevelDataGameTests {
                 }
                 return true;
             });
+    }
+
+    // Gets which of these worlds the server has a dimension saved for. Tests run side by side, so leave out the others
+    private static Set<ResourceKey> savedDimensions(final MinecraftServer server, final ResourceKey... keys) {
+        final WorldGenSettings settings = Objects.requireNonNull(server.getDataStorage().get(WorldGenSettings.TYPE));
+        return settings.dimensions().dimensions().keySet().stream()
+            .map(stem -> (ResourceKey) (Object) stem.identifier())
+            .filter(List.of(keys)::contains)
+            .collect(Collectors.toSet());
     }
 
     // Records the properties at each load of the world, once it is prepared and before it ticks

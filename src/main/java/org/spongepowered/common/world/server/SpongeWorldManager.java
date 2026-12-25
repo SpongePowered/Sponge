@@ -615,9 +615,10 @@ public class SpongeWorldManager implements WorldManager {
     }
 
     private CompletableFuture<Boolean> moveWorld0(final ResourceKey key, final ResourceKey movedKey) {
+        final net.minecraft.resources.ResourceKey<Level> registryKey = SpongeWorldManager.createRegistryKey(key);
         final net.minecraft.resources.ResourceKey<Level> movedRegistryKey = SpongeWorldManager.createRegistryKey(Objects.requireNonNull(movedKey, "movedKey"));
 
-        return CompletableFuture.supplyAsync(() -> {
+        return CompletableFuture.runAsync(() -> {
             final Path originalDirectory = this.getDirectory(key);
             final Path movedDirectory = this.getDirectory(movedKey);
 
@@ -639,9 +640,11 @@ public class SpongeWorldManager implements WorldManager {
             }
 
             this.saveUnloadedProperties(movedKey, this.loadLevelData(movedRegistryKey, null).map(LevelDataLoadResult::data).orElse(null), null);
+        }).thenApplyAsync($ -> {
+            this.saveStem(movedRegistryKey, this.removeStem(registryKey));
 
             return true;
-        });
+        }, SpongeCommon.server());
     }
 
     @Override
@@ -700,14 +703,7 @@ public class SpongeWorldManager implements WorldManager {
                 throw new CompletionException(e);
             }
         }).thenApplyAsync($ -> {
-            //After vanilla has detected a new dimension from a data pack it "promotes" it
-            //to the overworld's level data where the level persist even when the data pack is removed.
-            //This forcible removes it from there too.
-            final Registry<LevelStem> levelStemRegistry = SpongeCommon.server().registryAccess().lookupOrThrow(Registries.LEVEL_STEM);
-            final net.minecraft.resources.ResourceKey<LevelStem> levelStemKey = Registries.levelToLevelStem(registryKey);
-            if (levelStemRegistry.containsKey(levelStemKey)) {
-                ((MappedRegistryBridge<LevelStem>) levelStemRegistry).bridge$forceRemoveValue(Registries.levelToLevelStem(registryKey));
-            }
+            this.removeStem(registryKey);
 
             final LevelStorageSource.LevelStorageAccess storageSource = ((MinecraftServerAccessor) this.server).accessor$storageSource();
             final PrimaryLevelData levelData = (PrimaryLevelData) this.server.getWorldData();
@@ -715,6 +711,33 @@ public class SpongeWorldManager implements WorldManager {
 
             return true;
         }, SpongeCommon.server());
+    }
+
+    /**
+     * Sets the dimension that the server saves for a world, or removes it if there is none, and returns the one it had
+     * before. The server loads every dimension it saved on its next start, and creates the ones that have no files.
+     */
+    private @Nullable LevelStem saveStem(final net.minecraft.resources.ResourceKey<Level> registryKey, final @Nullable LevelStem levelStem) {
+        final net.minecraft.resources.ResourceKey<LevelStem> stemKey = Registries.levelToLevelStem(registryKey);
+        final SavedDataStorage storage = this.server.getDataStorage();
+        // MinecraftServer#getWorldGenSettings only has what the server started with, so it misses every change since
+        final WorldGenSettings settings = Objects.requireNonNull(storage.get(WorldGenSettings.TYPE), "worldGenSettings");
+        final Map<net.minecraft.resources.ResourceKey<LevelStem>, LevelStem> stems = new HashMap<>(settings.dimensions().dimensions());
+        final @Nullable LevelStem previous = levelStem == null ? stems.remove(stemKey) : stems.put(stemKey, levelStem);
+        storage.set(WorldGenSettings.TYPE, new WorldGenSettings(settings.options(), new WorldDimensions(stems)));
+        return previous;
+    }
+
+    private @Nullable LevelStem removeStem(final net.minecraft.resources.ResourceKey<Level> registryKey) {
+        //After vanilla has detected a new dimension from a data pack it "promotes" it
+        //to the overworld's level data where the level persist even when the data pack is removed.
+        //This forcible removes it from there too.
+        final Registry<LevelStem> levelStemRegistry = SpongeCommon.server().registryAccess().lookupOrThrow(Registries.LEVEL_STEM);
+        final net.minecraft.resources.ResourceKey<LevelStem> levelStemKey = Registries.levelToLevelStem(registryKey);
+        if (levelStemRegistry.containsKey(levelStemKey)) {
+            ((MappedRegistryBridge<LevelStem>) levelStemRegistry).bridge$forceRemoveValue(levelStemKey);
+        }
+        return this.saveStem(registryKey, null);
     }
 
     private CompletableFuture<Boolean> unloadWorld0(final WorldOperationTask task, final ServerLevel level) {
@@ -1047,19 +1070,13 @@ public class SpongeWorldManager implements WorldManager {
         // dimensions survive restart. Using the resolved stem ensures the DimensionType is serialized
         // as a registry reference, not inline, breaking the inline cycle for future loads.
         final net.minecraft.resources.ResourceKey<LevelStem> stemKey = Registries.levelToLevelStem(registryKey);
-        final WorldGenSettings currentSettings = this.server.getWorldGenSettings();
-        if (!currentSettings.dimensions().dimensions().containsKey(stemKey)) {
-            final Map<net.minecraft.resources.ResourceKey<LevelStem>, LevelStem> mutableDims = new HashMap<>(currentSettings.dimensions().dimensions());
-            mutableDims.put(stemKey, resolvedStem);
-            final WorldGenSettings updated = new WorldGenSettings(currentSettings.options(), new WorldDimensions(mutableDims));
-            this.server.getDataStorage().set(WorldGenSettings.TYPE, updated);
-        }
+        this.saveStem(registryKey, resolvedStem);
 
         // Store per-dimension WorldGenSettings in the dimension's own SavedDataStorage.
         // This gives each world its own world_gen_settings.dat with the correct seed/options.
         final var levelSpongeData = ((PrimaryLevelDataBridge) levelData).bridge$spongeData();
         final WorldOptions perWorldOptions = levelSpongeData.worldGenOptions() != null
-            ? levelSpongeData.worldGenOptions() : currentSettings.options();
+            ? levelSpongeData.worldGenOptions() : this.server.getWorldGenSettings().options();
         final WorldGenSettings perDimSettings = new WorldGenSettings(
             perWorldOptions, new WorldDimensions(Map.of(stemKey, resolvedStem)));
         world.getDataStorage().set(WorldGenSettings.TYPE, perDimSettings);
