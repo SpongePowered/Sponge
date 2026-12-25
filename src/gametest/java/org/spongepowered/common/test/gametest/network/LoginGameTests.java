@@ -27,13 +27,24 @@ package org.spongepowered.common.test.gametest.network;
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.minecraft.MinecraftSessionService;
 import com.mojang.authlib.yggdrasil.ProfileResult;
+import io.netty.buffer.ByteBuf;
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
+import net.kyori.adventure.text.Component;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
+import net.minecraft.network.ProtocolInfo;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
+import net.minecraft.network.protocol.configuration.ConfigurationProtocols;
 import net.minecraft.network.protocol.login.ClientboundHelloPacket;
+import net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
+import net.minecraft.network.protocol.login.LoginProtocols;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.network.protocol.login.ServerboundKeyPacket;
 import net.minecraft.server.MinecraftServer;
@@ -41,7 +52,9 @@ import net.minecraft.server.Services;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 import net.minecraft.util.Crypt;
 import net.minecraft.util.CryptException;
+import org.spongepowered.common.bridge.network.ConnectionBridge;
 import org.spongepowered.common.mixin.gametest.MinecraftServerAccessor_GameTest;
+import org.spongepowered.common.network.SpongeEngineConnection;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
 
@@ -98,5 +111,51 @@ public final class LoginGameTests {
                     "Authentication ran on " + authThread.get() + " instead of the login thread pool");
             })
             .thenSucceed();
+    }
+
+    @GameTest
+    public void closeDuringLoginSendsReason(final GameTestHelper helper) {
+        final Object packet = LoginGameTests.closeAndReadPacket(helper, LoginProtocols.CLIENTBOUND);
+        helper.assertTrue(packet instanceof final ClientboundLoginDisconnectPacket disconnect && disconnect.getReason().getString().equals("Banned"),
+            "The client was not told why during login, got " + packet);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void closeDuringConfigurationSendsReason(final GameTestHelper helper) {
+        final Object packet = LoginGameTests.closeAndReadPacket(helper, ConfigurationProtocols.CLIENTBOUND);
+        helper.assertTrue(packet instanceof final ClientboundDisconnectPacket disconnect && disconnect.reason().getString().equals("Banned"),
+            "The client was not told why during configuration, got " + packet);
+        helper.succeed();
+    }
+
+    // Closes a connection whose network is busy, then lets it catch up and returns what the client got
+    private static Object closeAndReadPacket(final GameTestHelper helper, final ProtocolInfo<?> protocol) {
+        final Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        final AtomicReference<Runnable> pendingWrite = new AtomicReference<>();
+        final EmbeddedChannel channel = new EmbeddedChannel(new ChannelInitializer<>() {
+            @Override
+            protected void initChannel(final Channel channel) {
+                channel.pipeline().addLast(new ChannelOutboundHandlerAdapter() {
+                    @Override
+                    public void write(final ChannelHandlerContext ctx, final Object msg, final ChannelPromise promise) {
+                        pendingWrite.set(() -> ctx.writeAndFlush(msg, promise));
+                    }
+                });
+                Connection.configureInMemoryPipeline(channel.pipeline(), PacketFlow.SERVERBOUND);
+                connection.configurePacketHandler(channel.pipeline());
+            }
+        });
+        connection.setupOutboundProtocol(protocol);
+
+        final SpongeEngineConnection engineConnection = ((ConnectionBridge) connection).bridge$getEngineConnection();
+        engineConnection.close(Component.text("Banned"));
+        helper.assertFalse(engineConnection.active(), "The connection is still active after it was closed");
+        helper.assertTrue(pendingWrite.get() != null, "Nothing was sent to the client");
+        helper.assertTrue(channel.isOpen(), "The channel was closed before the reason was written");
+
+        pendingWrite.get().run();
+        helper.assertFalse(channel.isOpen(), "The channel is still open after the reason was written");
+        return protocol.codec().decode(channel.<ByteBuf>readOutbound());
     }
 }

@@ -25,13 +25,20 @@
 package org.spongepowered.common.network;
 
 import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
 import org.spongepowered.api.network.ServerConnectionState;
 import org.spongepowered.api.network.ServerSideConnection;
+import org.spongepowered.common.bridge.network.ConnectionBridge;
 
 public final class SpongeServerEngineConnection extends SpongeEngineConnection implements ServerSideConnection {
 
     public SpongeServerEngineConnection(final Connection connection) {
         super(connection);
+    }
+
+    @Override
+    protected void disconnect(final Component reason) {
+        ((ConnectionBridge) this.connection).bridge$disconnect(reason);
     }
 
     @Override
