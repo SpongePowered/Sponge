@@ -31,11 +31,14 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.local.LocalAddress;
 import net.minecraft.network.Connection;
+import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
+import net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.MinecraftVersion;
 import org.spongepowered.api.ResourceKey;
@@ -74,9 +77,14 @@ public abstract class ConnectionMixin extends SimpleChannelInboundHandler<Packet
     @Shadow private PacketListener packetListener;
     @Shadow private Channel channel;
     @Shadow private boolean disconnectionHandled;
+    @Shadow private volatile boolean sendLoginDisconnect;
+    @Shadow private @Nullable DisconnectionDetails disconnectionDetails;
     @Shadow @Final private Queue<Consumer<Connection>> pendingActions;
     @Shadow public abstract SocketAddress getRemoteAddress();
     @Shadow public abstract boolean shadow$isConnected();
+    @Shadow public abstract void shadow$send(final Packet<?> $$0, final @Nullable PacketSendListener $$1);
+    @Shadow public abstract void shadow$disconnect(final Component $$0);
+    @Shadow public abstract void shadow$setReadOnly();
 
     private TransactionStore impl$transactionStore;
     private final Set<ResourceKey> impl$registeredChannels = Sets.newConcurrentHashSet();
@@ -266,6 +274,22 @@ public abstract class ConnectionMixin extends SimpleChannelInboundHandler<Packet
     @Override
     public SpongeEngineConnection bridge$getEngineConnection() {
         return this.impl$engineConnection;
+    }
+
+    @Override
+    public void bridge$disconnect(final Component reason) {
+        if (!this.shadow$isConnected()) {
+            this.shadow$disconnect(reason);
+            return;
+        }
+
+        this.disconnectionDetails = new DisconnectionDetails(reason);
+        //Closing the channel before the packet is written would lose the reason
+        //so only flag it as disconnected until then
+        this.shadow$send(this.sendLoginDisconnect ? new ClientboundLoginDisconnectPacket(reason) : new ClientboundDisconnectPacket(reason),
+            PacketSendListener.thenRun(this.channel::close));
+        this.shadow$setReadOnly();
+        this.impl$disconnected = true;
     }
 
     @Inject(method = "<init>", at = @At("RETURN"))
