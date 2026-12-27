@@ -33,6 +33,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.ResourceKey;
 import org.spongepowered.api.Sponge;
 import org.spongepowered.api.data.Keys;
+import org.spongepowered.api.event.EventListener;
 import org.spongepowered.api.event.world.LoadWorldEvent;
 import org.spongepowered.api.registry.RegistryTypes;
 import org.spongepowered.api.util.Ticks;
@@ -631,7 +632,8 @@ public final class WorldLoadPropertiesGameTests {
     ) {
         final MinecraftServer server = helper.getLevel().getServer();
         final List<Forecast> readBack = new CopyOnWriteArrayList<>();
-        final List<Snapshot> loads = WorldLoadPropertiesGameTests.loads(key);
+        final List<Snapshot> loads = new CopyOnWriteArrayList<>();
+        final EventListener<LoadWorldEvent> listener = WorldLoadPropertiesGameTests.loads(key, loads);
         final Consumer<ServerWorldProperties> callback = properties -> {
             properties.setGameRule(GameRules.ADVANCE_WEATHER.get(), false);
             weather.accept(properties);
@@ -642,6 +644,7 @@ public final class WorldLoadPropertiesGameTests {
             key,
             WorldLoadPropertiesGameTests.create(key, callback).thenApplyAsync(Snapshot::of, server)
         );
+        loaded.whenCompleteAsync(($, $$) -> Sponge.eventManager().unregisterListeners(listener), server);
 
         helper.succeedWhen(() -> {
             final Snapshot world = WorldLoadPropertiesGameTests.finished(helper, loaded);
@@ -728,14 +731,14 @@ public final class WorldLoadPropertiesGameTests {
     }
 
     // Records the world each time it loads, once its level is constructed and before it ticks
-    private static List<Snapshot> loads(final ResourceKey key) {
-        final List<Snapshot> loads = new CopyOnWriteArrayList<>();
-        SpongeGameTests.listen(LoadWorldEvent.class, event -> {
+    private static EventListener<LoadWorldEvent> loads(final ResourceKey key, final List<Snapshot> loads) {
+        final EventListener<LoadWorldEvent> listener = event -> {
             if (event.world().key().equals(key)) {
                 loads.add(Snapshot.of(event.world()));
             }
-        });
-        return loads;
+        };
+        SpongeGameTests.listen(LoadWorldEvent.class, listener);
+        return listener;
     }
 
     // Gets whether the call fails with a NullPointerException for its null argument
