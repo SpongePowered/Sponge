@@ -58,6 +58,7 @@ import org.spongepowered.api.data.Keys;
 import org.spongepowered.api.data.value.Value;
 import org.spongepowered.api.entity.living.player.gamemode.GameMode;
 import org.spongepowered.api.entity.living.player.gamemode.GameModes;
+import org.spongepowered.api.event.EventListener;
 import org.spongepowered.api.event.world.LoadWorldEvent;
 import org.spongepowered.api.world.WorldTypes;
 import org.spongepowered.api.world.difficulty.Difficulties;
@@ -158,7 +159,8 @@ public final class SpongeLevelDataGameTests {
         final ResourceKey key = ResourceKey.sponge("gametest_reloaded_properties");
         final MinecraftServer server = helper.getLevel().getServer();
         final WorldManager manager = Sponge.server().worldManager();
-        final List<Loaded> loads = SpongeLevelDataGameTests.loads(key);
+        final List<Loaded> loads = new CopyOnWriteArrayList<>();
+        final EventListener<LoadWorldEvent> listener = SpongeLevelDataGameTests.loads(key, loads);
 
         final CompletableFuture<Properties> saved = SpongeLevelDataGameTests.create(key)
             .thenApplyAsync(created -> {
@@ -171,6 +173,7 @@ public final class SpongeLevelDataGameTests {
             .thenCompose(properties -> SpongeLevelDataGameTests.unload(key)
                 .thenCompose($ -> manager.deleteWorld(key))
                 .thenApply($ -> properties));
+        saved.whenCompleteAsync(($, $$) -> Sponge.eventManager().unregisterListeners(listener), server);
 
         helper.succeedWhen(() -> SpongeLevelDataGameTests.assertLoadedAgain(
             helper,
@@ -187,7 +190,8 @@ public final class SpongeLevelDataGameTests {
         final ResourceKey movedKey = ResourceKey.sponge("gametest_move_to");
         final MinecraftServer server = helper.getLevel().getServer();
         final WorldManager manager = Sponge.server().worldManager();
-        final List<Loaded> loads = SpongeLevelDataGameTests.loads(movedKey);
+        final List<Loaded> loads = new CopyOnWriteArrayList<>();
+        final EventListener<LoadWorldEvent> listener = SpongeLevelDataGameTests.loads(movedKey, loads);
         final List<Set<ResourceKey>> saved = new ArrayList<>();
         final Runnable save = () -> saved.add(SpongeLevelDataGameTests.savedDimensions(server, key, movedKey));
 
@@ -206,6 +210,7 @@ public final class SpongeLevelDataGameTests {
                 .thenCompose($ -> manager.deleteWorld(movedKey))
                 .thenRunAsync(save, server)
                 .thenApply($ -> properties));
+        moved.whenCompleteAsync(($, $$) -> Sponge.eventManager().unregisterListeners(listener), server);
 
         helper.succeedWhen(() -> {
             final Properties properties = SpongeLevelDataGameTests.finished(helper, moved);
@@ -229,7 +234,8 @@ public final class SpongeLevelDataGameTests {
         final MinecraftServer server = helper.getLevel().getServer();
         final WorldManager manager = Sponge.server().worldManager();
         final Path levelDat = server.getWorldPath(LevelResource.LEVEL_DATA_FILE);
-        final List<Loaded> loads = SpongeLevelDataGameTests.loads(key);
+        final List<Loaded> loads = new CopyOnWriteArrayList<>();
+        final EventListener<LoadWorldEvent> listener = SpongeLevelDataGameTests.loads(key, loads);
         final CompoundTag[] defaultWorld = new CompoundTag[2];
         final GameMode[] gameModes = new GameMode[2];
 
@@ -261,6 +267,7 @@ public final class SpongeLevelDataGameTests {
             .thenCompose(properties -> SpongeLevelDataGameTests.unload(key)
                 .thenCompose($ -> manager.deleteWorld(key))
                 .thenApply($ -> properties));
+        saved.whenCompleteAsync(($, $$) -> Sponge.eventManager().unregisterListeners(listener), server);
 
         helper.succeedWhen(() -> {
             final Properties properties = SpongeLevelDataGameTests.finished(helper, saved);
@@ -652,15 +659,16 @@ public final class SpongeLevelDataGameTests {
             .collect(Collectors.toSet());
     }
 
-    // Records the properties at each load of the world, once it is prepared and before it ticks
-    private static List<Loaded> loads(final ResourceKey key) {
-        final List<Loaded> loads = new CopyOnWriteArrayList<>();
-        SpongeGameTests.listen(LoadWorldEvent.class, event -> {
+    // Records the properties at each load of the world, once it is prepared and before it ticks. The test unregisters
+    // the listener once it is done with the world, or it would go on recording for as long as the server runs
+    private static EventListener<LoadWorldEvent> loads(final ResourceKey key, final List<Loaded> loads) {
+        final EventListener<LoadWorldEvent> listener = event -> {
             if (event.world().key().equals(key)) {
                 loads.add(new Loaded(event.hasLoadedBefore(), Properties.of(event.world().properties())));
             }
-        });
-        return loads;
+        };
+        SpongeGameTests.listen(LoadWorldEvent.class, listener);
+        return listener;
     }
 
     // Changes each property to something the created world doesn't have, since it copies them from the default world
