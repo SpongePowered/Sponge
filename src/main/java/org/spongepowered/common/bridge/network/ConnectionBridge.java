@@ -58,4 +58,6 @@ public interface ConnectionBridge {
     void bridge$setClientType(ClientType clientType);
 
     SpongeEngineConnection bridge$getEngineConnection();
+
+    void bridge$disconnect(net.minecraft.network.chat.Component reason);
 }
