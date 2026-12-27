@@ -194,6 +194,8 @@ public final class SpongeLevelDataGameTests {
         final EventListener<LoadWorldEvent> listener = SpongeLevelDataGameTests.loads(movedKey, loads);
         final List<Set<ResourceKey>> saved = new ArrayList<>();
         final Runnable save = () -> saved.add(SpongeLevelDataGameTests.savedDimensions(server, key, movedKey));
+        final List<Set<ResourceKey>> written = new ArrayList<>();
+        final Runnable write = () -> written.add(SpongeLevelDataGameTests.writtenDimensions(server, key, movedKey));
 
         final CompletableFuture<Properties> moved = manager.deleteWorld(movedKey)
             .thenCompose($ -> SpongeLevelDataGameTests.create(key))
@@ -202,7 +204,12 @@ public final class SpongeLevelDataGameTests {
                 save.run();
                 return created;
             }, server)
-            .thenCompose(created -> manager.moveWorld(key, movedKey).thenApply($ -> Properties.of(created.properties())))
+            // Read the files as soon as the move is done, since the server writes them itself whenever a world saves
+            .thenCompose(created -> manager.moveWorld(key, movedKey)
+                .thenApply($ -> {
+                    write.run();
+                    return Properties.of(created.properties());
+                }))
             .thenCompose(properties -> CompletableFuture.runAsync(save, server)
                 .thenCompose($ -> SpongeLevelDataGameTests.load(movedKey))
                 .thenRunAsync(save, server)
@@ -223,6 +230,11 @@ public final class SpongeLevelDataGameTests {
                 helper,
                 saved.equals(List.of(Set.of(key), Set.of(movedKey), Set.of(movedKey), Set.of())),
                 "After the world was created, moved, loaded and deleted, the server had saved " + saved
+            );
+            GameTestAssertions.assertTrue(
+                helper,
+                written.equals(List.of(Set.of(movedKey))),
+                "Once the world was moved, the server had written " + written + " to its files"
             );
         });
     }
@@ -652,7 +664,26 @@ public final class SpongeLevelDataGameTests {
 
     // Gets which of these worlds the server has a dimension saved for. Tests run side by side, so leave out the others
     private static Set<ResourceKey> savedDimensions(final MinecraftServer server, final ResourceKey... keys) {
-        final WorldGenSettings settings = Objects.requireNonNull(server.getDataStorage().get(WorldGenSettings.TYPE));
+        return SpongeLevelDataGameTests.dimensions(server.getDataStorage(), keys);
+    }
+
+    // Gets which of these worlds the server has written a dimension for, which is what it starts with after a crash
+    private static Set<ResourceKey> writtenDimensions(final MinecraftServer server, final ResourceKey... keys) {
+        try (final SavedDataStorage storage = new SavedDataStorage(
+            server.getWorldPath(LevelResource.DATA),
+            server.getFixerUpper(),
+            server.registryAccess()
+        )) {
+            return SpongeLevelDataGameTests.dimensions(storage, keys);
+        }
+    }
+
+    private static Set<ResourceKey> dimensions(final SavedDataStorage storage, final ResourceKey... keys) {
+        // A server that has not saved yet has no file to read them from
+        final @Nullable WorldGenSettings settings = storage.get(WorldGenSettings.TYPE);
+        if (settings == null) {
+            return Set.of();
+        }
         return settings.dimensions().dimensions().keySet().stream()
             .map(stem -> (ResourceKey) (Object) stem.identifier())
             .filter(List.of(keys)::contains)
