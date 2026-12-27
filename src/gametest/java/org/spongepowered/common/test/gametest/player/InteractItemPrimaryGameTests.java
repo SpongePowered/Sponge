@@ -60,7 +60,7 @@ public final class InteractItemPrimaryGameTests {
     private static final Vec3 ENTITY = new Vec3(0.5, 1, 1.5);
     private static final int CLICKS = 5;
 
-    @GameTest(skyAccess = true)
+    @GameTest(structure = "sponge:empty_3x3x3", skyAccess = true)
     void airClicksAfterBlockHits(final GameTestHelper helper) {
         helper.setBlock(InteractItemPrimaryGameTests.BLOCK, Blocks.STONE);
         final ServerPlayer player = MockPlayers.survival(helper, InteractItemPrimaryGameTests.PLAYER);
@@ -93,7 +93,7 @@ public final class InteractItemPrimaryGameTests {
             player.connection.handlePlayerAction(new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.DROP_ITEM, BlockPos.ZERO, Direction.DOWN)));
     }
 
-    @GameTest(skyAccess = true)
+    @GameTest(structure = "sponge:empty_3x3x3", skyAccess = true)
     void entityAttackSwingSkipped(final GameTestHelper helper) {
         final ArmorStand stand = helper.spawn(EntityTypes.ARMOR_STAND, InteractItemPrimaryGameTests.ENTITY);
         try {
@@ -104,7 +104,7 @@ public final class InteractItemPrimaryGameTests {
         }
     }
 
-    @GameTest(skyAccess = true)
+    @GameTest(structure = "sponge:empty_3x3x3", skyAccess = true)
     void entityInteractSwingSkipped(final GameTestHelper helper) {
         final ArmorStand stand = helper.spawn(EntityTypes.ARMOR_STAND, InteractItemPrimaryGameTests.ENTITY);
         try {
@@ -116,7 +116,7 @@ public final class InteractItemPrimaryGameTests {
     }
 
     // A plugin cancelling the hit doesn't turn the swing that goes with it into a click at air
-    @GameTest(skyAccess = true)
+    @GameTest(structure = "sponge:empty_3x3x3", skyAccess = true)
     void cancelledBlockHitSwingSkipped(final GameTestHelper helper) {
         helper.setBlock(InteractItemPrimaryGameTests.BLOCK, Blocks.STONE);
         final BlockPos block = helper.absolutePos(InteractItemPrimaryGameTests.BLOCK);
