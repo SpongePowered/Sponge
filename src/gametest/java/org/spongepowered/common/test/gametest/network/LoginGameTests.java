@@ -35,6 +35,7 @@ import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.util.ReferenceCountUtil;
 import net.kyori.adventure.text.Component;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
@@ -59,7 +60,9 @@ import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
 
 import java.lang.reflect.Proxy;
+import java.nio.channels.ClosedChannelException;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 @GameTestGroup("login")
@@ -129,24 +132,106 @@ public final class LoginGameTests {
         helper.succeed();
     }
 
+    // Closing after the client left must not send anything or replace the real disconnect reason
+    @GameTest
+    public void closeAfterClientLeftDoesNothing(final GameTestHelper helper) {
+        final Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        final AtomicInteger writes = new AtomicInteger();
+        final EmbeddedChannel channel = LoginGameTests.openChannel(
+            connection,
+            LoginProtocols.CLIENTBOUND,
+            (ctx, msg, promise) -> writes.incrementAndGet()
+        );
+        channel.close();
+
+        final SpongeEngineConnection engineConnection = ((ConnectionBridge) connection).bridge$getEngineConnection();
+        engineConnection.close(Component.text("Banned"));
+        channel.checkException();
+        helper.assertFalse(engineConnection.active(), "The connection is active after the client left");
+        helper.assertTrue(writes.get() == 0, "A packet was sent to a client that already left");
+        helper.assertTrue(
+            connection.getDisconnectionDetails() == null,
+            "The close reason replaced the real disconnect reason"
+        );
+        connection.handleDisconnection();
+        helper.succeed();
+    }
+
+    @GameTest
+    public void closeTwiceSendsFirstReasonOnce(final GameTestHelper helper) {
+        final Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        final AtomicInteger writes = new AtomicInteger();
+        final AtomicReference<Runnable> pendingWrite = new AtomicReference<>();
+        final EmbeddedChannel channel = LoginGameTests.openChannel(
+            connection,
+            LoginProtocols.CLIENTBOUND,
+            (ctx, msg, promise) -> {
+                writes.incrementAndGet();
+                pendingWrite.set(() -> ctx.writeAndFlush(msg, promise));
+            }
+        );
+
+        final SpongeEngineConnection engineConnection = ((ConnectionBridge) connection).bridge$getEngineConnection();
+        engineConnection.close(Component.text("Banned"));
+        engineConnection.close(Component.text("Again"));
+        engineConnection.close();
+        helper.assertTrue(writes.get() == 1, "Expected one disconnect packet, got " + writes.get());
+        final String reason = connection.getDisconnectionDetails().reason().getString();
+        helper.assertTrue(reason.equals("Banned"), "The second close replaced the reason with " + reason);
+
+        pendingWrite.get().run();
+        channel.checkException();
+        helper.assertFalse(channel.isOpen(), "The channel is still open after the reason was written");
+        final Object packet = LoginProtocols.CLIENTBOUND.codec().decode(channel.<ByteBuf>readOutbound());
+        helper.assertTrue(
+            packet instanceof final ClientboundLoginDisconnectPacket disconnect
+                && disconnect.getReason().getString().equals("Banned"),
+            "The client was not told the first reason, got " + packet
+        );
+        helper.succeed();
+    }
+
+    // A failed write must still close quietly because the client can vanish right before it
+    @GameTest
+    public void closeWithFailedWriteStillCloses(final GameTestHelper helper) {
+        final Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        final EmbeddedChannel channel = LoginGameTests.openChannel(
+            connection,
+            LoginProtocols.CLIENTBOUND,
+            (ctx, msg, promise) -> {
+                ReferenceCountUtil.release(msg);
+                promise.setFailure(new ClosedChannelException());
+            }
+        );
+
+        final SpongeEngineConnection engineConnection = ((ConnectionBridge) connection).bridge$getEngineConnection();
+        // We skip checkException because an embedded channel records the failed write once its handlers are gone
+        engineConnection.close(Component.text("Banned"));
+        channel.runPendingTasks();
+        helper.assertFalse(engineConnection.active(), "The connection is still active after it was closed");
+        helper.assertFalse(channel.isOpen(), "The channel is still open after the write failed");
+        connection.handleDisconnection();
+        helper.succeed();
+    }
+
+    @GameTest
+    public void closeBeforeConnectedDoesNotThrow(final GameTestHelper helper) {
+        final Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        final SpongeEngineConnection engineConnection = ((ConnectionBridge) connection).bridge$getEngineConnection();
+        engineConnection.close(Component.text("Banned"));
+        helper.assertFalse(engineConnection.active(), "A connection without a channel is active");
+        helper.succeed();
+    }
+
     // Closes a connection whose network is busy, then lets it catch up and returns what the client got
     private static Object closeAndReadPacket(final GameTestHelper helper, final ProtocolInfo<?> protocol) {
         final Connection connection = new Connection(PacketFlow.SERVERBOUND);
         final AtomicReference<Runnable> pendingWrite = new AtomicReference<>();
-        final EmbeddedChannel channel = new EmbeddedChannel(new ChannelInitializer<>() {
-            @Override
-            protected void initChannel(final Channel channel) {
-                channel.pipeline().addLast(new ChannelOutboundHandlerAdapter() {
-                    @Override
-                    public void write(final ChannelHandlerContext ctx, final Object msg, final ChannelPromise promise) {
-                        pendingWrite.set(() -> ctx.writeAndFlush(msg, promise));
-                    }
-                });
-                Connection.configureInMemoryPipeline(channel.pipeline(), PacketFlow.SERVERBOUND);
-                connection.configurePacketHandler(channel.pipeline());
-            }
-        });
-        connection.setupOutboundProtocol(protocol);
+        final EmbeddedChannel channel = LoginGameTests.openChannel(
+            connection,
+            protocol,
+            (ctx, msg, promise) -> pendingWrite.set(() -> ctx.writeAndFlush(msg, promise))
+        );
 
         final SpongeEngineConnection engineConnection = ((ConnectionBridge) connection).bridge$getEngineConnection();
         engineConnection.close(Component.text("Banned"));
@@ -157,5 +242,32 @@ public final class LoginGameTests {
         pendingWrite.get().run();
         helper.assertFalse(channel.isOpen(), "The channel is still open after the reason was written");
         return protocol.codec().decode(channel.<ByteBuf>readOutbound());
+    }
+
+    private interface Write {
+        void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise);
+    }
+
+    // Opens a server side connection whose encoded packets go to the given write instead of the client
+    private static EmbeddedChannel openChannel(
+        final Connection connection,
+        final ProtocolInfo<?> protocol,
+        final Write write
+    ) {
+        final EmbeddedChannel channel = new EmbeddedChannel(new ChannelInitializer<>() {
+            @Override
+            protected void initChannel(final Channel channel) {
+                channel.pipeline().addLast(new ChannelOutboundHandlerAdapter() {
+                    @Override
+                    public void write(final ChannelHandlerContext ctx, final Object msg, final ChannelPromise promise) {
+                        write.write(ctx, msg, promise);
+                    }
+                });
+                Connection.configureInMemoryPipeline(channel.pipeline(), PacketFlow.SERVERBOUND);
+                connection.configurePacketHandler(channel.pipeline());
+            }
+        });
+        connection.setupOutboundProtocol(protocol);
+        return channel;
     }
 }
