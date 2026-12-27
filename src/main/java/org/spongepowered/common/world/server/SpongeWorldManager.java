@@ -640,10 +640,11 @@ public class SpongeWorldManager implements WorldManager {
             }
 
             this.saveUnloadedProperties(movedKey, this.loadLevelData(movedRegistryKey, null).map(LevelDataLoadResult::data).orElse(null), null);
-        }).thenApplyAsync($ -> {
+        }).thenComposeAsync($ -> {
             this.saveStem(movedRegistryKey, this.removeStem(registryKey));
 
-            return true;
+            // The files have moved, so write this now. A crash before the next save would bring the old key back
+            return this.server.getDataStorage().scheduleSave().thenApply($$ -> true);
         }, SpongeCommon.server());
     }
 
@@ -702,14 +703,15 @@ public class SpongeWorldManager implements WorldManager {
             } catch (final IOException e) {
                 throw new CompletionException(e);
             }
-        }).thenApplyAsync($ -> {
+        }).thenComposeAsync($ -> {
             this.removeStem(registryKey);
 
             final LevelStorageSource.LevelStorageAccess storageSource = ((MinecraftServerAccessor) this.server).accessor$storageSource();
             final PrimaryLevelData levelData = (PrimaryLevelData) this.server.getWorldData();
             storageSource.saveDataTag(levelData);
 
-            return true;
+            // The files are gone, so write this now. A crash before the next save would bring the world back, empty
+            return this.server.getDataStorage().scheduleSave().thenApply($$ -> true);
         }, SpongeCommon.server());
     }
 
