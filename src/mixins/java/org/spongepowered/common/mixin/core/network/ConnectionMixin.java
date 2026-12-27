@@ -32,10 +32,14 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.local.LocalAddress;
 import net.minecraft.network.Connection;
+import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.PacketListener;
+import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
+import net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.MinecraftVersion;
 import org.spongepowered.api.ResourceKey;
@@ -71,12 +75,20 @@ import java.util.function.Consumer;
 @Mixin(Connection.class)
 public abstract class ConnectionMixin extends SimpleChannelInboundHandler<Packet<?>> implements ConnectionBridge {
 
-    @Shadow private PacketListener packetListener;
+    // @formatter:off
     @Shadow private Channel channel;
+    @Shadow private @Nullable DisconnectionDetails disconnectionDetails;
     @Shadow private boolean disconnectionHandled;
+    @Shadow private PacketListener packetListener;
     @Shadow @Final private Queue<Consumer<Connection>> pendingActions;
+    @Shadow private volatile boolean sendLoginDisconnect;
+
+    @Shadow public abstract void shadow$disconnect(Component $$0);
     @Shadow public abstract SocketAddress getRemoteAddress();
     @Shadow public abstract boolean shadow$isConnected();
+    @Shadow public abstract void shadow$send(Packet<?> $$0, @Nullable ChannelFutureListener $$1);
+    @Shadow public abstract void shadow$setReadOnly();
+    // @formatter:on
 
     private TransactionStore impl$transactionStore;
     private final Set<ResourceKey> impl$registeredChannels = Sets.newConcurrentHashSet();
@@ -267,6 +279,25 @@ public abstract class ConnectionMixin extends SimpleChannelInboundHandler<Packet
     @Override
     public SpongeEngineConnection bridge$getEngineConnection() {
         return this.impl$engineConnection;
+    }
+
+    @Override
+    public void bridge$disconnect(final Component reason) {
+        if (!this.shadow$isConnected()) {
+            this.shadow$disconnect(reason);
+            return;
+        }
+
+        this.disconnectionDetails = new DisconnectionDetails(reason);
+        // We only flag it as disconnected until the packet is written since closing the channel first loses the reason
+        this.shadow$send(
+            this.sendLoginDisconnect
+                ? new ClientboundLoginDisconnectPacket(reason)
+                : new ClientboundDisconnectPacket(reason),
+            PacketSendListener.thenRun(this.channel::close)
+        );
+        this.shadow$setReadOnly();
+        this.impl$disconnected = true;
     }
 
     @Inject(method = "<init>", at = @At("RETURN"))
