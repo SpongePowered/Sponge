@@ -85,21 +85,21 @@ public final class MerchantCloseGameTests {
     private static int captures;
 
     // Control: nothing was paid in, so closing has nothing to give back
-    @GameTest(maxTicks = 40, skyAccess = true)
+    @GameTest(structure = "sponge:empty_3x3x3", maxTicks = 40, skyAccess = true)
     void closeWithEmptyPaymentSlots(final GameTestHelper helper) {
         MerchantCloseGameTests.run(helper, "open, close", false, player -> {
         });
     }
 
     // Picking the trade from the trade list moves every matching item into the payment slots
-    @GameTest(maxTicks = 40, skyAccess = true)
+    @GameTest(structure = "sponge:empty_3x3x3", maxTicks = 40, skyAccess = true)
     void selectTradeThenClose(final GameTestHelper helper) {
         MerchantCloseGameTests.run(helper, "open, select trade, close", true, player ->
             PacketPhaseUtil.onProcessPacket(new ServerboundSelectTradePacket(0), player.connection));
     }
 
     // As the issue describes it: the trade is also made, by shift-clicking the result until the offer runs out
-    @GameTest(maxTicks = 40, skyAccess = true)
+    @GameTest(structure = "sponge:empty_3x3x3", maxTicks = 40, skyAccess = true)
     void selectTradeTakeResultThenClose(final GameTestHelper helper) {
         MerchantCloseGameTests.run(helper, "open, select trade, shift-click result, close", true, player -> {
             PacketPhaseUtil.onProcessPacket(new ServerboundSelectTradePacket(0), player.connection);
@@ -108,7 +108,7 @@ public final class MerchantCloseGameTests {
     }
 
     // The issue says that paying by hand instead does not warn
-    @GameTest(maxTicks = 40, skyAccess = true)
+    @GameTest(structure = "sponge:empty_3x3x3", maxTicks = 40, skyAccess = true)
     void manualPaymentThenClose(final GameTestHelper helper) {
         MerchantCloseGameTests.run(helper, "open, move emeralds to the payment slot by hand, close", true, player -> {
             MerchantCloseGameTests.click(player, MerchantCloseGameTests.EMERALD_SLOT, ClickType.PICKUP);
