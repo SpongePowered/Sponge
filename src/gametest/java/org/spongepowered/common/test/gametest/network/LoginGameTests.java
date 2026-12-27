@@ -119,16 +119,22 @@ public final class LoginGameTests {
     @GameTest
     public void closeDuringLoginSendsReason(final GameTestHelper helper) {
         final Object packet = LoginGameTests.closeAndReadPacket(helper, LoginProtocols.CLIENTBOUND);
-        helper.assertTrue(packet instanceof final ClientboundLoginDisconnectPacket disconnect && disconnect.getReason().getString().equals("Banned"),
-            "The client was not told why during login, got " + packet);
+        helper.assertTrue(
+            packet instanceof final ClientboundLoginDisconnectPacket disconnect
+                && disconnect.getReason().getString().equals("Banned"),
+            "The client was not told why during login, got " + packet
+        );
         helper.succeed();
     }
 
     @GameTest
     public void closeDuringConfigurationSendsReason(final GameTestHelper helper) {
         final Object packet = LoginGameTests.closeAndReadPacket(helper, ConfigurationProtocols.CLIENTBOUND);
-        helper.assertTrue(packet instanceof final ClientboundDisconnectPacket disconnect && disconnect.reason().getString().equals("Banned"),
-            "The client was not told why during configuration, got " + packet);
+        helper.assertTrue(
+            packet instanceof final ClientboundDisconnectPacket disconnect
+                && disconnect.reason().getString().equals("Banned"),
+            "The client was not told why during configuration, got " + packet
+        );
         helper.succeed();
     }
 

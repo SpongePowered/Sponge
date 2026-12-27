@@ -74,17 +74,20 @@ import java.util.function.Consumer;
 @Mixin(Connection.class)
 public abstract class ConnectionMixin extends SimpleChannelInboundHandler<Packet<?>> implements ConnectionBridge {
 
-    @Shadow private PacketListener packetListener;
+    // @formatter:off
     @Shadow private Channel channel;
-    @Shadow private boolean disconnectionHandled;
-    @Shadow private volatile boolean sendLoginDisconnect;
     @Shadow private @Nullable DisconnectionDetails disconnectionDetails;
+    @Shadow private boolean disconnectionHandled;
+    @Shadow private PacketListener packetListener;
     @Shadow @Final private Queue<Consumer<Connection>> pendingActions;
+    @Shadow private volatile boolean sendLoginDisconnect;
+
+    @Shadow public abstract void shadow$disconnect(Component $$0);
     @Shadow public abstract SocketAddress getRemoteAddress();
     @Shadow public abstract boolean shadow$isConnected();
-    @Shadow public abstract void shadow$send(final Packet<?> $$0, final @Nullable PacketSendListener $$1);
-    @Shadow public abstract void shadow$disconnect(final Component $$0);
+    @Shadow public abstract void shadow$send(Packet<?> $$0, @Nullable PacketSendListener $$1);
     @Shadow public abstract void shadow$setReadOnly();
+    // @formatter:on
 
     private TransactionStore impl$transactionStore;
     private final Set<ResourceKey> impl$registeredChannels = Sets.newConcurrentHashSet();
@@ -284,10 +287,13 @@ public abstract class ConnectionMixin extends SimpleChannelInboundHandler<Packet
         }
 
         this.disconnectionDetails = new DisconnectionDetails(reason);
-        //Closing the channel before the packet is written would lose the reason
-        //so only flag it as disconnected until then
-        this.shadow$send(this.sendLoginDisconnect ? new ClientboundLoginDisconnectPacket(reason) : new ClientboundDisconnectPacket(reason),
-            PacketSendListener.thenRun(this.channel::close));
+        // We only flag it as disconnected until the packet is written since closing the channel first loses the reason
+        this.shadow$send(
+            this.sendLoginDisconnect
+                ? new ClientboundLoginDisconnectPacket(reason)
+                : new ClientboundDisconnectPacket(reason),
+            PacketSendListener.thenRun(this.channel::close)
+        );
         this.shadow$setReadOnly();
         this.impl$disconnected = true;
     }
