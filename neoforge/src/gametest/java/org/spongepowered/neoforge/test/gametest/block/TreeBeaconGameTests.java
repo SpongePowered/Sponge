@@ -26,7 +26,9 @@ package org.spongepowered.neoforge.test.gametest.block;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.data.worldgen.features.TreeFeatures;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.ItemStack;
@@ -38,6 +40,7 @@ import net.minecraft.world.level.block.SaplingBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.grower.TreeGrower;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -93,17 +96,38 @@ import java.util.stream.Collectors;
 public final class TreeBeaconGameTests {
 
     private static final Logger LOGGER = LogManager.getLogger("sponge");
-    private static final BlockPos SAPLING = new BlockPos(2, 1, 2);
+    // The structure is built around the sapling so that the largest fancy oak grows inside it
+    private static final String STRUCTURE = "sponge:growth/tree_beacon";
+    private static final BlockPos SAPLING = new BlockPos(7, 1, 7);
     private static final BlockPos BEACON = new BlockPos(0, 1, 0);
     // Stands in for Astral's translucent tree block, which keeps the state it stands for in its block entity
     private static final BlockState TRANSLUCENT = Blocks.GLASS.defaultBlockState();
 
-    @GameTest(structure = "sponge:growth/oak_sapling", maxTicks = 40, skyAccess = true)
+    @GameTest(structure = TreeBeaconGameTests.STRUCTURE, maxTicks = 40, skyAccess = true)
     void saplingGrowsIntoTranslucentTreeAndIsHarvested(final GameTestHelper helper) {
+        TreeBeaconGameTests.growAndHarvest(helper, TreeFeatures.OAK);
+    }
+
+    @GameTest(structure = TreeBeaconGameTests.STRUCTURE, maxTicks = 40, skyAccess = true)
+    void saplingGrowsIntoTranslucentFancyOakAndIsHarvested(final GameTestHelper helper) {
+        TreeBeaconGameTests.growAndHarvest(helper, TreeFeatures.FANCY_OAK);
+    }
+
+    @GameTest(structure = TreeBeaconGameTests.STRUCTURE, maxTicks = 40, skyAccess = true)
+    void protectionCancelsTheWholeTranslucentTree(final GameTestHelper helper) {
+        TreeBeaconGameTests.cancelWholeTree(helper, TreeFeatures.OAK);
+    }
+
+    @GameTest(structure = TreeBeaconGameTests.STRUCTURE, maxTicks = 40, skyAccess = true)
+    void protectionCancelsTheWholeTranslucentFancyOak(final GameTestHelper helper) {
+        TreeBeaconGameTests.cancelWholeTree(helper, TreeFeatures.FANCY_OAK);
+    }
+
+    private static void growAndHarvest(final GameTestHelper helper, final ResourceKey<Feature> tree) {
         helper.setBlock(TreeBeaconGameTests.BEACON, Blocks.BEACON);
         final BlockState stageOne = helper.getBlockState(TreeBeaconGameTests.SAPLING).setValue(SaplingBlock.STAGE, 1);
         helper.setBlock(TreeBeaconGameTests.SAPLING, stageOne);
-        final TreeBeacon beacon = new TreeBeacon(helper);
+        final TreeBeacon beacon = new TreeBeacon(helper, tree);
 
         helper.runAfterDelay(1, () -> {
             beacon.listen();
@@ -132,12 +156,11 @@ public final class TreeBeaconGameTests {
      * translucent tree that reaches into the region. A protection plugin sees every change of the tree in one event,
      * made by the planter, and cancels it, which leaves the world as it was before the sapling grew.
      */
-    @GameTest(structure = "sponge:growth/oak_sapling", maxTicks = 40, skyAccess = true)
-    void protectionCancelsTheWholeTranslucentTree(final GameTestHelper helper) {
+    private static void cancelWholeTree(final GameTestHelper helper, final ResourceKey<Feature> tree) {
         helper.setBlock(TreeBeaconGameTests.BEACON, Blocks.BEACON);
         final BlockState stageOne = helper.getBlockState(TreeBeaconGameTests.SAPLING).setValue(SaplingBlock.STAGE, 1);
         helper.setBlock(TreeBeaconGameTests.SAPLING, stageOne);
-        final TreeBeacon beacon = new TreeBeacon(helper);
+        final TreeBeacon beacon = new TreeBeacon(helper, tree);
         final UUID planter = UUID.randomUUID();
         final Protection protection = new Protection(helper, planter);
 
@@ -158,11 +181,10 @@ public final class TreeBeaconGameTests {
                 "The handler never cancelled the sapling's growth"
             );
             GameTestAssertions.assertValueEqual(helper, protection.events, 1, "events with the tree's changes");
-            // Only changes inside the watched area are counted, and a fancy oak reaches past it
             GameTestAssertions.assertValueEqual(
                 helper,
                 protection.changes,
-                (int) beacon.components.keySet().stream().filter(beacon::watches).count(),
+                beacon.components.size(),
                 "changes in the cancelled event"
             );
             GameTestAssertions.assertTrue(helper, protection.inRegion > 0, "The tree never reached into the region");
@@ -264,7 +286,7 @@ public final class TreeBeaconGameTests {
         Protection(final GameTestHelper helper, final UUID planter) {
             this.helper = helper;
             this.planter = planter;
-            this.area = helper.getBounds().inflate(1.0).expandTowards(0.0, 12.0, 0.0);
+            this.area = helper.getBounds();
         }
 
         @Override
@@ -282,7 +304,8 @@ public final class TreeBeaconGameTests {
             this.events++;
             this.changes += positions.size();
             final long region = positions.stream()
-                .filter(pos -> TreeBeaconGameTests.relative(this.helper, pos).getX() >= 3)
+                .filter(pos -> TreeBeaconGameTests.relative(this.helper, pos).getX()
+                    > TreeBeaconGameTests.SAPLING.getX())
                 .count();
             this.inRegion += (int) region;
             if (region > 0) {
@@ -295,15 +318,16 @@ public final class TreeBeaconGameTests {
     private static final class TreeBeacon {
 
         private final GameTestHelper helper;
+        private final ResourceKey<Feature> tree;
         private final BlockPos sapling;
         private final BlockPos beaconPos;
-        // The beacon's area: the structure and the space above it that the tree grows into
         private final AABB area;
         private final List<String> trace = new ArrayList<>();
         // The state each translucent block stands for, as the beacon's tree components
         private final Map<BlockPos, BlockState> components = new LinkedHashMap<>();
         private final List<SpongeChange> changes = new ArrayList<>();
         private final List<SpongeSpawn> spawns = new ArrayList<>();
+        private final Consumer<BlockGrowFeatureEvent> pick = this::pickTree;
         private final Consumer<BlockGrowFeatureEvent> growth = this::onGrow;
         private final EventListener<ChangeBlockEvent.All> blockChanges = this::onBlockChanges;
         private final EventListener<SpawnEntityEvent> entitySpawns = this::onEntitySpawns;
@@ -312,20 +336,23 @@ public final class TreeBeaconGameTests {
         private boolean cancelledGrowth;
         private @Nullable BlockPos harvested;
 
-        TreeBeacon(final GameTestHelper helper) {
+        TreeBeacon(final GameTestHelper helper, final ResourceKey<Feature> tree) {
             this.helper = helper;
+            this.tree = tree;
             this.sapling = helper.absolutePos(TreeBeaconGameTests.SAPLING);
             this.beaconPos = helper.absolutePos(TreeBeaconGameTests.BEACON);
-            this.area = helper.getBounds().inflate(1.0).expandTowards(0.0, 12.0, 0.0);
+            this.area = helper.getBounds();
         }
 
         void listen() {
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockGrowFeatureEvent.class, this.pick);
             NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, BlockGrowFeatureEvent.class, this.growth);
             SpongeGameTests.listen(ChangeBlockEvent.All.class, this.blockChanges);
             SpongeGameTests.listen(SpawnEntityEvent.class, this.entitySpawns);
         }
 
         void stop() {
+            NeoForge.EVENT_BUS.unregister(this.pick);
             NeoForge.EVENT_BUS.unregister(this.growth);
             Sponge.eventManager().unregisterListeners(this.blockChanges);
             Sponge.eventManager().unregisterListeners(this.entitySpawns);
@@ -338,6 +365,13 @@ public final class TreeBeaconGameTests {
         void log() {
             TreeBeaconGameTests.LOGGER.info("Tree beacon trace:");
             this.trace.forEach(step -> TreeBeaconGameTests.LOGGER.info("  {}", step));
+        }
+
+        // Picks the tree that the test names, in place of the sapling's random pick between the oak and the fancy oak
+        private void pickTree(final BlockGrowFeatureEvent event) {
+            if (event.getPos().equals(this.sapling)) {
+                event.setFeature(this.tree);
+            }
         }
 
         // TileTreeBeacon#setupTreeGrowthHandler, run by TreeGrowUtil#onGrow for a sapling in range
@@ -407,7 +441,6 @@ public final class TreeBeaconGameTests {
             this.trace("harvested the " + TreeBeaconGameTests.name(log.get().getValue()) + " at " + this.relative(pos));
         }
 
-        // Whether the position is in the area that the listeners record, the structure and the air above it
         boolean watches(final BlockPos pos) {
             return this.area.contains(Vec3.atCenterOf(pos));
         }
@@ -497,12 +530,13 @@ public final class TreeBeaconGameTests {
                 GameTestAssertions.assertTrue(this.helper, change.valid(), "Sponge invalidated " + change);
             }
             final String saplingTick = "block oak_sapling at " + TreeBeaconGameTests.SAPLING;
-            // Only changes inside the watched area are recorded, and a fancy oak reaches past it
             for (final BlockPos pos : this.components.keySet()) {
-                if (!this.watches(pos)) {
-                    continue;
-                }
                 final BlockPos relative = this.relative(pos);
+                GameTestAssertions.assertTrue(
+                    this.helper,
+                    this.watches(pos),
+                    "The tree grew out of the structure at " + relative
+                );
                 GameTestAssertions.assertTrue(
                     this.helper,
                     this.changes.stream().anyMatch(change -> change.pos().equals(relative)
@@ -533,7 +567,6 @@ public final class TreeBeaconGameTests {
             );
         }
 
-        // Takes the translucent blocks down, since the tree grows out of the structure that the framework clears
         void clear() {
             final ServerLevel level = this.helper.getLevel();
             for (final BlockPos pos : this.components.keySet()) {

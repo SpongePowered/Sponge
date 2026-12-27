@@ -88,12 +88,16 @@ public abstract class SpongeEngineConnection implements EngineConnection {
 
     @Override
     public void close() {
-        this.connection.disconnect(net.minecraft.network.chat.Component.translatable("disconnect.disconnected"));
+        this.disconnect(net.minecraft.network.chat.Component.translatable("disconnect.disconnected"));
     }
 
     @Override
     public void close(final Component reason) {
-        this.connection.disconnect(SpongeAdventure.asVanilla(reason));
+        this.disconnect(SpongeAdventure.asVanilla(reason));
+    }
+
+    protected void disconnect(final net.minecraft.network.chat.Component reason) {
+        this.connection.disconnect(reason);
     }
 
     public void setGameProfile(final GameProfile gameProfile) {
