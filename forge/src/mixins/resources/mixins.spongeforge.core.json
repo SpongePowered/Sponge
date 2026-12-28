@@ -37,6 +37,7 @@
     "client.main.MainMixin_Forge"
   ],
   "server": [
-    "server.MainMixin_Forge"
+    "server.MainMixin_Forge",
+    "server.console.ConsoleCommandCompleterMixin_Forge"
   ]
 }
