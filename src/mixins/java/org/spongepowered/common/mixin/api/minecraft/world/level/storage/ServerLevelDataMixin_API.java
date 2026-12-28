@@ -25,6 +25,8 @@
 package org.spongepowered.common.mixin.api.minecraft.world.level.storage;
 
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.RandomSource;
+import net.minecraft.util.valueproviders.IntProvider;
 import net.minecraft.world.level.gamerules.GameRuleMap;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.ServerLevelData;
@@ -39,13 +41,13 @@ import org.spongepowered.api.world.server.ServerWorld;
 import org.spongepowered.api.world.server.storage.ServerWorldProperties;
 import org.spongepowered.api.world.weather.Weather;
 import org.spongepowered.api.world.weather.WeatherType;
+import org.spongepowered.api.world.weather.WeatherTypes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.common.SpongeCommon;
 import org.spongepowered.common.accessor.server.MinecraftServerAccessor;
 import org.spongepowered.common.accessor.world.level.GameRulesAccessor;
 import org.spongepowered.common.bridge.world.level.storage.ServerLevelDataBridge;
-import org.spongepowered.common.util.Constants;
 import org.spongepowered.common.util.SpongeTicks;
 
 import java.util.HashMap;
@@ -153,7 +155,18 @@ public interface ServerLevelDataMixin_API extends ServerWorldProperties {
 
     @Override
     default void setWeather(final WeatherType type) {
-        this.offer(Keys.WEATHER, Weather.of(Objects.requireNonNull(type, "type"), 6000 / Constants.TickConversions.TICK_DURATION_MS));
+        Objects.requireNonNull(type, "type");
+        // The ranges vanilla's /weather picks from when no duration is given
+        final IntProvider duration;
+        if (type == WeatherTypes.CLEAR.get()) {
+            duration = ServerLevel.RAIN_DELAY;
+        } else if (type == WeatherTypes.THUNDER.get()) {
+            duration = ServerLevel.THUNDER_DURATION;
+        } else {
+            duration = ServerLevel.RAIN_DURATION;
+        }
+        // We do not use the level's random, because the properties of an unloaded world have no level
+        this.offer(Keys.WEATHER, Weather.of(type, duration.sample(RandomSource.create())));
     }
 
     @Override
