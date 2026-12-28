@@ -44,6 +44,7 @@ import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Blocks;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.Sponge;
@@ -147,6 +148,37 @@ public final class CommandGameTests {
             // Asked of a vanilla argument, which reads the online players from its suggestion context
             final List<String> names = CommandGameTests.suggest(box, player, "msg ");
             helper.assertTrue(names.contains(player.getGameProfile().name()), "The player is not among the suggestions for 'msg ': " + names);
+        } finally {
+            helper.getLevel().getServer().getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
+    // The Forge and NeoForge consoles suggest with a context of their own: it has a server, but it is no source
+    // and has no player to make one from
+    @GameTest(maxTicks = 1)
+    void suggestionsForContextWithoutPlayer(final GameTestHelper helper) {
+        final ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        try {
+            final ServerPlayerSuggestionContext context = new ServerPlayerSuggestionContext(player) {
+                @Override
+                public @Nullable Entity entity() {
+                    return null;
+                }
+            };
+            // Asked of a vanilla argument, which reads the online players from the server of whatever parsed
+            final List<String> names = helper.getLevel().getServer().getCommands().suggestionBox()
+                .parse(new StringReader("msg "), context)
+                .computeSuggestions()
+                .join()
+                .getList()
+                .stream()
+                .map(Suggestion::getText)
+                .toList();
+            helper.assertTrue(
+                names.contains(player.getGameProfile().name()),
+                "The online player is not among the suggestions for 'msg ' without a player: " + names
+            );
         } finally {
             helper.getLevel().getServer().getPlayerList().remove(player);
         }

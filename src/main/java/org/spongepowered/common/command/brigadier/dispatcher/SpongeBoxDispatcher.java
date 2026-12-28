@@ -80,9 +80,17 @@ public final class SpongeBoxDispatcher<C extends ParseContext> extends CommandDi
         if (context instanceof final SuggestionContext suggestion && suggestion.entity() instanceof final ServerPlayer player) {
             return player.createCommandSourceStack();
         }
-        // Nothing to run as, such as a function being compiled: the context still decides what parses
+        // Nothing to run as, such as a function being compiled: the context still decides what parses.
+        // A suggestion context has a server though, which is where player, team and world names come from.
         final CommandSourceStack source = new CommandSourceStack(
-            CommandSource.NULL, Vec3.ZERO, Vec2.ZERO, null, context.permissions(), CommonComponents.EMPTY, null);
+            CommandSource.NULL,
+            Vec3.ZERO,
+            Vec2.ZERO,
+            null,
+            context.permissions(),
+            CommonComponents.EMPTY,
+            context instanceof final SuggestionContext suggestion ? suggestion.server() : null
+        );
         final CommandSourceStackBridge bridge = (CommandSourceStackBridge) source;
         bridge.bridge$parseContext(context);
         bridge.bridge$permissionService(this.delegate.permissionService());
