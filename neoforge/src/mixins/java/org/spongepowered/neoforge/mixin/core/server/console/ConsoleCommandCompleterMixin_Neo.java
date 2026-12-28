@@ -24,13 +24,14 @@
  */
 package org.spongepowered.neoforge.mixin.core.server.console;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.StringReader;
 import net.minecraft.commands.CommandSourceStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.common.command.manager.SpongeCommandManager;
 
 /**
@@ -49,7 +50,7 @@ import org.spongepowered.common.command.manager.SpongeCommandManager;
 @Mixin(targets = "net.neoforged.neoforge.server.console.ConsoleCommandCompleter")
 public abstract class ConsoleCommandCompleterMixin_Neo {
 
-    @Redirect(
+    @WrapOperation(
         method = "complete",
         at = @At(
             value = "INVOKE",
@@ -59,11 +60,14 @@ public abstract class ConsoleCommandCompleterMixin_Neo {
     private ParseResults<CommandSourceStack> spongeneo$parseAsSuggestion(
             final CommandDispatcher<CommandSourceStack> dispatcher,
             final StringReader reader,
-            final Object source) {
+            final Object source,
+            final Operation<ParseResults<CommandSourceStack>> original) {
         final CommandSourceStack commandSource = (CommandSourceStack) source;
         final String input = reader.getString();
-        final String command = input.startsWith("/") ? input.substring(1) : input;
+        if (!input.startsWith("/") || commandSource.getServer() == null) {
+            return original.call(dispatcher, reader, source);
+        }
         return SpongeCommandManager.get(commandSource.getServer()).getDispatcher()
-                .parse(command, commandSource, true);
+                .parse(input.substring(1), commandSource, true);
     }
 }
