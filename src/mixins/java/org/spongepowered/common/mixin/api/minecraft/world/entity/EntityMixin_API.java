@@ -34,6 +34,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -50,6 +51,7 @@ import org.spongepowered.api.entity.EntitySnapshot;
 import org.spongepowered.api.entity.EntityType;
 import org.spongepowered.api.entity.living.player.Player;
 import org.spongepowered.api.util.AABB;
+import org.spongepowered.api.util.RelativePositions;
 import org.spongepowered.api.util.Transform;
 import org.spongepowered.api.world.World;
 import org.spongepowered.api.world.server.ServerLocation;
@@ -135,6 +137,32 @@ public abstract class EntityMixin_API implements org.spongepowered.api.entity.En
     @Override
     public boolean setLocation(final ServerLocation location) {
         return ((EntityBridge) this).bridge$setLocation(Objects.requireNonNull(location, "The location was null!"));
+    }
+
+    @Override
+    public boolean setLocationAndRotation(final ServerLocation location, final Vector3d rotation,
+            final EnumSet<RelativePositions> relativePositions) {
+        if (this instanceof ServerPlayer) {
+            final Set<RelativeMovement> flags = EnumSet.noneOf(RelativeMovement.class);
+            if (relativePositions.contains(RelativePositions.X)) {
+                flags.add(RelativeMovement.X);
+            }
+            if (relativePositions.contains(RelativePositions.Y)) {
+                flags.add(RelativeMovement.Y);
+            }
+            if (relativePositions.contains(RelativePositions.Z)) {
+                flags.add(RelativeMovement.Z);
+            }
+            if (relativePositions.contains(RelativePositions.YAW)) {
+                flags.add(RelativeMovement.Y_ROT);
+            }
+            if (relativePositions.contains(RelativePositions.PITCH)) {
+                flags.add(RelativeMovement.X_ROT);
+            }
+            return ((ServerPlayer) this).teleportTo((ServerLevel) location.world(), location.x(), location.y(),
+                    location.z(), flags, (float) rotation.y(), (float) rotation.x());
+        }
+        return this.setLocationAndRotation(location, rotation);
     }
 
     @Override
