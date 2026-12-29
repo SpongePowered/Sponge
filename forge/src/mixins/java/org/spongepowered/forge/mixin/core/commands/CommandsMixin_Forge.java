@@ -30,6 +30,7 @@ import com.mojang.brigadier.tree.CommandNode;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.event.CommandEvent;
 import net.minecraftforge.eventbus.api.bus.CancellableEventBus;
 import net.minecraftforge.eventbus.internal.Event;
 import org.spongepowered.api.command.CommandCause;
@@ -43,6 +44,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.common.bridge.commands.CommandSourceStackBridge;
 import org.spongepowered.common.bridge.commands.CommandsBridge;
+import org.spongepowered.common.command.brigadier.dispatcher.SpongeCommandDispatcher;
 import org.spongepowered.common.command.manager.SpongeCommandManager;
 import org.spongepowered.common.command.resolver.SpongeSuggestionTreeResolver;
 import org.spongepowered.common.event.tracking.PhaseTracker;
@@ -56,11 +58,16 @@ public abstract class CommandsMixin_Forge implements CommandsBridge {
 
     private SpongeCommandManager impl$commandManager;
 
-    // The event fired by Forge is fired in ForgeCommandManager at the appropriate time.
+    // A command that a plugin ended in the pre event is over, so mods are not offered it to run or cancel
     @Redirect(method = "performCommand",
         at = @At(value = "INVOKE", target = "Lnet/minecraftforge/eventbus/api/bus/CancellableEventBus;post(Lnet/minecraftforge/eventbus/internal/Event;)Z"))
-    private boolean forge$redirectToSpongeCommandManager(CancellableEventBus instance, Event event) {
-        return false;
+    private boolean forge$skipCommandEndedByPlugin(final CancellableEventBus<CommandEvent> bus, final Event event) {
+        final CommandEvent commandEvent = (CommandEvent) event;
+        final Command<?> command = commandEvent.getParseResults().getContext().getCommand();
+        if (command instanceof SpongeCommandDispatcher.EndedByPlugin) {
+            return false;
+        }
+        return bus.post(commandEvent);
     }
 
     @SuppressWarnings("unchecked")
