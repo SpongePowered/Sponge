@@ -31,6 +31,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.event.CommandEvent;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.server.command.CommandHelper;
@@ -45,6 +46,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.common.bridge.commands.CommandSourceStackBridge;
 import org.spongepowered.common.bridge.commands.CommandsBridge;
+import org.spongepowered.common.command.brigadier.dispatcher.SpongeCommandDispatcher;
 import org.spongepowered.common.command.manager.SpongeCommandManager;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 
@@ -60,13 +62,16 @@ public abstract class CommandsMixin_Forge implements CommandsBridge {
     private WeakHashMap<ServerPlayer, Map<CommandNode<CommandSourceStack>, List<CommandNode<SharedSuggestionProvider>>>> impl$playerNodeCache;
     private SpongeCommandManager impl$commandManager;
 
-    // The event fired by Forge is fired in ForgeCommandManager at the appropriate time.
+    // A command that a plugin ended in the pre event is over, so mods are not offered it to run or cancel
     @Redirect(method = "performCommand",
         at = @At(value = "INVOKE", target = "Lnet/minecraftforge/eventbus/api/IEventBus;post(Lnet/minecraftforge/eventbus/api/Event;)Z"))
-    private boolean forge$redirectToSpongeCommandManager(IEventBus instance, Event event) {
-        return false;
+    private boolean forge$skipCommandEndedByPlugin(final IEventBus bus, final Event event) {
+        final Command<?> command = ((CommandEvent) event).getParseResults().getContext().getCommand();
+        if (command instanceof SpongeCommandDispatcher.EndedByPlugin) {
+            return false;
+        }
+        return bus.post(event);
     }
-
 
     @SuppressWarnings("unchecked")
     @Redirect(method = "sendCommands", at = @At(
