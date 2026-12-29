@@ -143,24 +143,33 @@ public abstract class EntityMixin_API implements org.spongepowered.api.entity.En
     public boolean setLocationAndRotation(final ServerLocation location, final Vector3d rotation,
             final EnumSet<RelativePositions> relativePositions) {
         if ((Object) this instanceof ServerPlayer) {
+            double x = location.x();
+            double y = location.y();
+            double z = location.z();
+            float yaw = (float) rotation.y();
+            float pitch = (float) rotation.x();
             final Set<RelativeMovement> flags = EnumSet.noneOf(RelativeMovement.class);
             if (relativePositions.contains(RelativePositions.X)) {
                 flags.add(RelativeMovement.X);
+                x += this.shadow$getX();
             }
             if (relativePositions.contains(RelativePositions.Y)) {
                 flags.add(RelativeMovement.Y);
+                y += this.shadow$getY();
             }
             if (relativePositions.contains(RelativePositions.Z)) {
                 flags.add(RelativeMovement.Z);
+                z += this.shadow$getZ();
             }
             if (relativePositions.contains(RelativePositions.YAW)) {
                 flags.add(RelativeMovement.Y_ROT);
+                yaw += (float) this.rotation().y();
             }
             if (relativePositions.contains(RelativePositions.PITCH)) {
                 flags.add(RelativeMovement.X_ROT);
+                pitch += (float) this.rotation().x();
             }
-            return ((ServerPlayer) (Object) this).teleportTo((ServerLevel) location.world(), location.x(), location.y(),
-                    location.z(), flags, (float) rotation.y(), (float) rotation.x());
+            return ((ServerPlayer) (Object) this).teleportTo((ServerLevel) location.world(), x, y, z, flags, yaw, pitch);
         }
         return this.setLocationAndRotation(location, rotation);
     }
