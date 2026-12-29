@@ -27,9 +27,9 @@ package org.spongepowered.common.test.gametest.world.volume;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
-import org.spongepowered.api.Sponge;
 import org.spongepowered.api.block.BlockState;
 import org.spongepowered.api.block.entity.BlockEntityArchetype;
+import org.spongepowered.api.world.server.ServerWorld;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
 import org.spongepowered.common.world.volume.buffer.archetype.SpongeArchetypeVolume;
@@ -56,7 +56,7 @@ public final class BlockEntityArchetypeBufferGameTests {
             ((org.spongepowered.api.block.entity.BlockEntity) blockEntity).createArchetype();
 
         final SpongeArchetypeVolume volume =
-            new SpongeArchetypeVolume(Vector3i.ZERO, Vector3i.ONE, Sponge.game());
+            new SpongeArchetypeVolume(Vector3i.ZERO, Vector3i.ONE, (ServerWorld) (Object) helper.getLevel());
         volume.setBlock(0, 0, 0, (BlockState) (Object) Blocks.OAK_SIGN.defaultBlockState());
         volume.addBlockEntity(0, 0, 0, archetype);
         helper.assertTrue(volume.blockEntityArchetype(0, 0, 0).isPresent(),
