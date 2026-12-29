@@ -32,6 +32,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.Event;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.CommandEvent;
 import org.spongepowered.api.command.CommandCause;
 import org.spongepowered.api.event.CauseStackManager;
 import org.spongepowered.api.event.EventContextKeys;
@@ -43,6 +44,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.common.bridge.commands.CommandSourceStackBridge;
 import org.spongepowered.common.bridge.commands.CommandsBridge;
+import org.spongepowered.common.command.brigadier.dispatcher.SpongeCommandDispatcher;
 import org.spongepowered.common.command.manager.SpongeCommandManager;
 import org.spongepowered.common.command.resolver.SpongeSuggestionTreeResolver;
 import org.spongepowered.common.event.tracking.PhaseTracker;
@@ -56,11 +58,15 @@ public abstract class CommandsMixin_Neo implements CommandsBridge {
 
     private SpongeCommandManager impl$commandManager;
 
-    // The event fired by Neo is fired in NeoCommandManager at the appropriate time.
+    // A command that a plugin ended in the pre event is over, so mods are not offered it to run or cancel
     @Redirect(method = "performCommand",
         at = @At(value = "INVOKE", target = "Lnet/neoforged/bus/api/IEventBus;post(Lnet/neoforged/bus/api/Event;)Lnet/neoforged/bus/api/Event;"))
-    private Event neo$redirectToSpongeCommandManager(IEventBus instance, Event event) {
-        return event;
+    private Event neo$skipCommandEndedByPlugin(final IEventBus bus, final Event event) {
+        final Command<?> command = ((CommandEvent) event).getParseResults().getContext().getCommand();
+        if (command instanceof SpongeCommandDispatcher.EndedByPlugin) {
+            return event;
+        }
+        return bus.post(event);
     }
 
     @SuppressWarnings("unchecked")
