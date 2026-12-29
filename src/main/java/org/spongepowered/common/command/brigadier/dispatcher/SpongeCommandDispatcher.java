@@ -269,6 +269,18 @@ public final class SpongeCommandDispatcher extends CommandDispatcher<CommandSour
         return forked ? successfulForks : result;
     }
 
+    /**
+     * What is left of a command that a plugin cancelled, or gave a result, in {@link ExecuteCommandEvent.Pre}. A
+     * platform's own command event has to leave it alone: the command is over.
+     */
+    public record EndedByPlugin(CommandResult result) implements Command<CommandSourceStack> {
+
+        @Override
+        public int run(final CommandContext<CommandSourceStack> context) {
+            return this.result.result();
+        }
+    }
+
     private ParseResults<CommandSourceStack> parseNodes(
             final boolean isRoot, // Sponge: used in permission checks
             final boolean isSuggestion, // Sponge: needed for handling what we do with defaults.
@@ -304,7 +316,7 @@ public final class SpongeCommandDispatcher extends CommandDispatcher<CommandSour
                 );
                 if (SpongeCommon.post(preEvent) || preEvent.result().isPresent()) {
                     final CommandResult result = preEvent.result().orElse(SpongeCommandManager.UNKNOWN_ERROR);
-                    contextSoFar.withCommand(ctx -> result.result());
+                    contextSoFar.withCommand(new EndedByPlugin(result));
                     return new ParseResults<>(contextSoFar, originalReader, Map.of());
                 }
 
