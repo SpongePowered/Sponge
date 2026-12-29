@@ -24,29 +24,15 @@
  */
 package org.spongepowered.forge.launch.command;
 
-import com.google.common.base.Throwables;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
-import com.mojang.brigadier.ParseResults;
-import com.mojang.brigadier.context.CommandContextBuilder;
-import com.mojang.brigadier.context.ParsedArgument;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import net.kyori.adventure.text.Component;
-import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.ParseBox;
-import net.minecraftforge.event.CommandEvent;
 import org.spongepowered.api.Game;
 import org.spongepowered.api.command.CommandCause;
 import org.spongepowered.api.command.CommandResult;
 import org.spongepowered.api.command.exception.CommandException;
 import org.spongepowered.api.command.manager.CommandMapping;
-import org.spongepowered.api.command.registrar.CommandRegistrar;
-import org.spongepowered.common.command.brigadier.SpongeStringReader;
 import org.spongepowered.common.command.manager.SpongeCommandManager;
-import org.spongepowered.common.command.registrar.BrigadierBasedRegistrar;
 import org.spongepowered.common.command.sponge.SpongeCommand;
-
-import java.util.Collections;
 
 public final class ForgeCommandManager extends SpongeCommandManager {
 
@@ -56,51 +42,10 @@ public final class ForgeCommandManager extends SpongeCommandManager {
     }
 
     @Override
-    @SuppressWarnings({"unchecked", "rawtypes"})
     public CommandResult processCommand(final CommandCause cause, final CommandMapping mapping,
             final String command, final String args)
             throws CommandException {
-        final String original = args.isEmpty() ? command : (command + " " + args); // TODO SF 1.19.4, should we pass the original string as a param?
-
-        final CommandRegistrar<?> registrar = mapping.registrar();
-        final boolean isBrig = registrar instanceof BrigadierBasedRegistrar;
-        final ParseResults<CommandSourceStack> parseResults;
-        if (isBrig) {
-            parseResults = this.getDispatcher().parse(original, (CommandSourceStack) cause);
-        } else {
-            // We have a non Brig registrar, so we just create a dummy result for mods to inspect.
-            final CommandContextBuilder<CommandSourceStack> contextBuilder = new CommandContextBuilder<>(
-                    this.getDispatcher(),
-                    (CommandSourceStack) cause,
-                    this.getDispatcher().getRoot(),
-                    0);
-            contextBuilder.withCommand(ctx -> 1);
-            if (!args.isEmpty()) {
-                contextBuilder.withArgument("parsed", new ParsedArgument<>(command.length(), original.length(), args));
-            }
-            parseResults = new ParseResults<>(contextBuilder, new SpongeStringReader(original), Collections.emptyMap());
-        }
-
-        // Relocated from Commands (injection short circuits it there). Vanilla's parse results are the
-        // dispatcher's with another type parameter, as SpongeBoxDispatcher hands them out.
-        final CommandEvent event = new CommandEvent(new ParseBox.Result(original, (ParseResults) parseResults), (CommandSourceStack) cause);
-        if (CommandEvent.BUS.post(event)) {
-            if (event.getException() != null) {
-                Throwables.throwIfUnchecked(event.getException());
-            }
-            // As per Forge, we just treat it as a zero success, and do nothing with it.
-            return CommandResult.builder().result(0).build();
-        }
-
-        if (isBrig) {
-            try {
-                return CommandResult.builder().result(this.getDispatcher().execute(parseResults)).build();
-            } catch (CommandSyntaxException e) {
-                throw new CommandException(Component.empty(), e); // TODO SF 1.19.4, what message should we put there?
-            }
-        } else {
-            return mapping.registrar().process(cause, mapping, command, args);
-        }
+        return mapping.registrar().process(cause, mapping, command, args);
     }
 
 }

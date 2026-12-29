@@ -26,18 +26,21 @@ package org.spongepowered.neoforge.mixin.core.commands;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.neoforged.bus.api.Event;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.CommandEvent;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.common.bridge.commands.CommandsBridge;
+import org.spongepowered.common.command.brigadier.dispatcher.SpongeCommandDispatcher;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.launch.Launch;
 import org.spongepowered.plugin.PluginContainer;
@@ -45,11 +48,15 @@ import org.spongepowered.plugin.PluginContainer;
 @Mixin(Commands.class)
 public abstract class CommandsMixin_Neo implements CommandsBridge {
 
-    // The event fired by Neo is fired in NeoCommandManager at the appropriate time.
+    // A command that a plugin ended in the pre event is over, so mods are not offered it to run or cancel
     @Redirect(method = "performCommand",
         at = @At(value = "INVOKE", target = "Lnet/neoforged/bus/api/IEventBus;post(Lnet/neoforged/bus/api/Event;)Lnet/neoforged/bus/api/Event;"))
-    private static Event neo$redirectToSpongeCommandManager(final IEventBus instance, final Event event) {
-        return event;
+    private static Event neo$skipCommandEndedByPlugin(final IEventBus bus, final Event event) {
+        final Command<?> command = ((CommandEvent) event).getParseResults().getParseResults().getContext().getCommand();
+        if (command instanceof SpongeCommandDispatcher.EndedByPlugin) {
+            return event;
+        }
+        return bus.post(event);
     }
 
     // Commands#<init> registers under a frame naming Minecraft as the owner: mods register their own commands

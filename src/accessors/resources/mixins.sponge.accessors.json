@@ -11,6 +11,7 @@
     "advancements.CriteriaTriggersAccessor",
     "commands.CommandBoxAccessor",
     "commands.CommandSourceStackAccessor",
+    "commands.ParseBox_ResultAccessor",
     "commands.ParseBoxAccessor",
     "commands.SuggestionBoxAccessor",
     "commands.arguments.DimensionArgumentAccessor",

@@ -26,10 +26,12 @@ package org.spongepowered.forge.mixin.core.commands;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraftforge.event.CommandEvent;
 import net.minecraftforge.eventbus.api.bus.CancellableEventBus;
 import net.minecraftforge.eventbus.internal.Event;
 import org.spongepowered.asm.mixin.Mixin;
@@ -37,7 +39,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.common.accessor.commands.ParseBox_ResultAccessor;
 import org.spongepowered.common.bridge.commands.CommandsBridge;
+import org.spongepowered.common.command.brigadier.dispatcher.SpongeCommandDispatcher;
 import org.spongepowered.common.event.tracking.PhaseTracker;
 import org.spongepowered.common.launch.Launch;
 import org.spongepowered.plugin.PluginContainer;
@@ -45,11 +49,19 @@ import org.spongepowered.plugin.PluginContainer;
 @Mixin(Commands.class)
 public abstract class CommandsMixin_Forge implements CommandsBridge {
 
-    // The event fired by Forge is fired in ForgeCommandManager at the appropriate time.
+    // A command that a plugin ended in the pre event is over, so mods are not offered it to run or cancel
     @Redirect(method = "performCommand",
         at = @At(value = "INVOKE", target = "Lnet/minecraftforge/eventbus/api/bus/CancellableEventBus;post(Lnet/minecraftforge/eventbus/internal/Event;)Z"))
-    private static boolean forge$redirectToSpongeCommandManager(final CancellableEventBus instance, final Event event) {
-        return false;
+    private static boolean forge$skipCommandEndedByPlugin(
+        final CancellableEventBus<CommandEvent> bus,
+        final Event event
+    ) {
+        final ParseBox_ResultAccessor parse = (ParseBox_ResultAccessor) ((CommandEvent) event).getParseResults();
+        final Command<?> command = parse.accessor$parseResults().getContext().getCommand();
+        if (command instanceof SpongeCommandDispatcher.EndedByPlugin) {
+            return false;
+        }
+        return bus.post((CommandEvent) event);
     }
 
     // Commands#<init> registers under a frame naming Minecraft as the owner: mods register their own commands
