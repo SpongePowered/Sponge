@@ -103,6 +103,9 @@ public final class SpongeAABB implements AABB {
     public Optional<Tuple<Vector3d, Vector3d>> intersects(final Vector3d start, final Vector3d direction) {
         Objects.requireNonNull(start, "start");
         Objects.requireNonNull(direction, "direction");
+        if (direction.x() == 0 && direction.y() == 0 && direction.z() == 0) {
+            return Optional.empty();
+        }
         // Adapted from: https://github.com/flow/react/blob/develop/src/main/java/com/flowpowered/react/collision/RayCaster.java#L156
         // The box is interpreted as 6 infinite perpendicular places, one for each face (being expanded infinitely)
         // "t" variables are multipliers: start + direction * t gives the intersection point
@@ -110,7 +113,15 @@ public final class SpongeAABB implements AABB {
         final double txMin;
         final double txMax;
         final Vector3d xNormal;
-        if (Math.copySign(1, direction.x()) > 0) {
+        // A parallel ray either misses this slab or imposes no bounds on t, even on a face.
+        if (direction.x() == 0) {
+            if (start.x() < this.min.x() || start.x() > this.max.x()) {
+                return Optional.empty();
+            }
+            txMin = Double.NEGATIVE_INFINITY;
+            txMax = Double.POSITIVE_INFINITY;
+            xNormal = Vector3d.ZERO;
+        } else if (direction.x() > 0) {
             txMin = (this.min.x() - start.x()) / direction.x();
             txMax = (this.max.x() - start.x()) / direction.x();
             xNormal = Vector3d.UNIT_X;
@@ -123,7 +134,14 @@ public final class SpongeAABB implements AABB {
         final double tyMin;
         final double tyMax;
         final Vector3d yNormal;
-        if (Math.copySign(1, direction.y()) > 0) {
+        if (direction.y() == 0) {
+            if (start.y() < this.min.y() || start.y() > this.max.y()) {
+                return Optional.empty();
+            }
+            tyMin = Double.NEGATIVE_INFINITY;
+            tyMax = Double.POSITIVE_INFINITY;
+            yNormal = Vector3d.ZERO;
+        } else if (direction.y() > 0) {
             tyMin = (this.min.y() - start.y()) / direction.y();
             tyMax = (this.max.y() - start.y()) / direction.y();
             yNormal = Vector3d.UNIT_Y;
@@ -168,7 +186,14 @@ public final class SpongeAABB implements AABB {
         final double tzMin;
         final double tzMax;
         final Vector3d zNormal;
-        if (Math.copySign(1, direction.z()) > 0) {
+        if (direction.z() == 0) {
+            if (start.z() < this.min.z() || start.z() > this.max.z()) {
+                return Optional.empty();
+            }
+            tzMin = Double.NEGATIVE_INFINITY;
+            tzMax = Double.POSITIVE_INFINITY;
+            zNormal = Vector3d.ZERO;
+        } else if (direction.z() > 0) {
             tzMin = (this.min.z() - start.z()) / direction.z();
             tzMax = (this.max.z() - start.z()) / direction.z();
             zNormal = Vector3d.UNIT_Z;
