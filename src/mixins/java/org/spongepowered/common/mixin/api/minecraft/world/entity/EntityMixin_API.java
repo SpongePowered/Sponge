@@ -142,7 +142,7 @@ public abstract class EntityMixin_API implements org.spongepowered.api.entity.En
     @Override
     public boolean setLocationAndRotation(final ServerLocation location, final Vector3d rotation,
             final EnumSet<RelativePositions> relativePositions) {
-        if (this instanceof ServerPlayer) {
+        if ((Object) this instanceof ServerPlayer) {
             final Set<RelativeMovement> flags = EnumSet.noneOf(RelativeMovement.class);
             if (relativePositions.contains(RelativePositions.X)) {
                 flags.add(RelativeMovement.X);
@@ -159,7 +159,7 @@ public abstract class EntityMixin_API implements org.spongepowered.api.entity.En
             if (relativePositions.contains(RelativePositions.PITCH)) {
                 flags.add(RelativeMovement.X_ROT);
             }
-            return ((ServerPlayer) this).teleportTo((ServerLevel) location.world(), location.x(), location.y(),
+            return ((ServerPlayer) (Object) this).teleportTo((ServerLevel) location.world(), location.x(), location.y(),
                     location.z(), flags, (float) rotation.y(), (float) rotation.x());
         }
         return this.setLocationAndRotation(location, rotation);
