@@ -35,6 +35,7 @@ import org.spongepowered.api.data.persistence.DataView;
 import org.spongepowered.common.util.Preconditions;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -412,7 +413,13 @@ public class MemoryDataView extends SpongeDataView {
 
     @Override
     public int hashCode() {
-        return Objects.hash(this.map, this.currentPath());
+        int mapHash = 0;
+        for (final Map.Entry<String, Object> entry : this.map.entrySet()) {
+            final Object value = entry.getValue();
+            final int valueHash = value.getClass().isArray() ? Arrays.deepHashCode(new Object[] {value}) : value.hashCode();
+            mapHash += entry.getKey().hashCode() ^ valueHash;
+        }
+        return Objects.hash(mapHash, this.currentPath());
     }
 
     @Override
@@ -425,8 +432,15 @@ public class MemoryDataView extends SpongeDataView {
         }
         final MemoryDataView other = (MemoryDataView) obj;
 
-        return Objects.equals(this.map.entrySet(), other.map.entrySet())
-                && Objects.equals(this.currentPath(), other.currentPath());
+        if (this.map.size() != other.map.size() || !this.currentPath().equals(other.currentPath())) {
+            return false;
+        }
+        for (final Map.Entry<String, Object> entry : this.map.entrySet()) {
+            if (!Objects.deepEquals(entry.getValue(), other.map.get(entry.getKey()))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override
