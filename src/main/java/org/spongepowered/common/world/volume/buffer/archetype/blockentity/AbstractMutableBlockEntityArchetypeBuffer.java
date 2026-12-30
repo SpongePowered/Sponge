@@ -32,7 +32,6 @@ import org.spongepowered.api.world.volume.archetype.block.entity.BlockEntityArch
 import org.spongepowered.api.world.volume.stream.StreamOptions;
 import org.spongepowered.api.world.volume.stream.VolumeElement;
 import org.spongepowered.api.world.volume.stream.VolumeStream;
-import org.spongepowered.common.bridge.world.level.block.state.BlockStateBridge;
 import org.spongepowered.common.world.volume.SpongeVolumeStream;
 import org.spongepowered.common.world.volume.VolumeStreamUtils;
 import org.spongepowered.common.world.volume.buffer.block.AbstractBlockBuffer;
@@ -62,9 +61,10 @@ public abstract class AbstractMutableBlockEntityArchetypeBuffer extends Abstract
     @Override
     public boolean setBlock(final int x, final int y, final int z, final BlockState block) {
         if (this.blockBuffer.setBlock(x, y, z, block)) {
-            if (block instanceof BlockStateBridge && ((BlockStateBridge) block).bridge$hasTileEntity()) {
-                this.removeBlockEntity(x, y, z);
-            }
+            // A block state written into the volume never carries a block entity,
+            // so any archetype left at this position is stale and must go.
+            this.removeBlockEntity(x, y, z);
+            return true;
         }
         return false;
     }
@@ -73,6 +73,7 @@ public abstract class AbstractMutableBlockEntityArchetypeBuffer extends Abstract
     public boolean removeBlock(final int x, final int y, final int z) {
         if (this.blockBuffer.removeBlock(x, y, z)) {
             this.removeBlockEntity(x, y, z);
+            return true;
         }
         return false;
     }
