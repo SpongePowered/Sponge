@@ -30,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 class MemoryDataViewTest {
 
     @Test
@@ -48,6 +50,22 @@ class MemoryDataViewTest {
         second.map.put("blocks", new int[] {1, 2, 4});
         assertNotEquals(first, second);
         second.map.put("blocks", new long[] {1, 2, 3});
+        assertNotEquals(first, second);
+    }
+
+    @Test
+    void testTrustedPlayerIdsCompareByContent() {
+        final MemoryDataContainer first = new MemoryDataContainer();
+        final MemoryDataContainer second = new MemoryDataContainer();
+        first.map.put("Trusted", List.of(new int[] {1, 2, 3, 4}, new int[] {5, 6, 7, 8}));
+        second.map.put("Trusted", List.of(new int[] {1, 2, 3, 4}, new int[] {5, 6, 7, 8}));
+
+        assertEquals(first, second);
+        assertEquals(first.hashCode(), second.hashCode());
+
+        second.map.put("Trusted", List.of(new int[] {5, 6, 7, 8}, new int[] {1, 2, 3, 4}));
+        assertNotEquals(first, second);
+        second.map.put("Trusted", List.of(new int[] {1, 2, 3, 4}));
         assertNotEquals(first, second);
     }
 

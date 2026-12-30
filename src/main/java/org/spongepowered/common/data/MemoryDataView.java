@@ -36,6 +36,7 @@ import org.spongepowered.common.util.Preconditions;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -415,11 +416,36 @@ public class MemoryDataView extends SpongeDataView {
     public int hashCode() {
         int mapHash = 0;
         for (final Map.Entry<String, Object> entry : this.map.entrySet()) {
-            final Object value = entry.getValue();
-            final int valueHash = value.getClass().isArray() ? Arrays.deepHashCode(new Object[] {value}) : value.hashCode();
-            mapHash += entry.getKey().hashCode() ^ valueHash;
+            mapHash += entry.getKey().hashCode() ^ MemoryDataView.valueHash(entry.getValue());
         }
         return Objects.hash(mapHash, this.currentPath());
+    }
+
+    private static int valueHash(final @Nullable Object value) {
+        if (value instanceof final List<?> list) {
+            int hash = 1;
+            for (final Object element : list) {
+                hash = 31 * hash + MemoryDataView.valueHash(element);
+            }
+            return hash;
+        }
+        return value != null && value.getClass().isArray() ? Arrays.deepHashCode(new Object[] {value}) : Objects.hashCode(value);
+    }
+
+    private static boolean valuesEqual(final @Nullable Object first, final @Nullable Object second) {
+        if (first instanceof final List<?> left && second instanceof final List<?> right) {
+            if (left.size() != right.size()) {
+                return false;
+            }
+            final Iterator<?> other = right.iterator();
+            for (final Object element : left) {
+                if (!MemoryDataView.valuesEqual(element, other.next())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return Objects.deepEquals(first, second);
     }
 
     @Override
@@ -436,7 +462,7 @@ public class MemoryDataView extends SpongeDataView {
             return false;
         }
         for (final Map.Entry<String, Object> entry : this.map.entrySet()) {
-            if (!Objects.deepEquals(entry.getValue(), other.map.get(entry.getKey()))) {
+            if (!MemoryDataView.valuesEqual(entry.getValue(), other.map.get(entry.getKey()))) {
                 return false;
             }
         }
