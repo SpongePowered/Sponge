@@ -36,9 +36,6 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.worldgen.features.MiscOverworldFeatures;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtIo;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerChunkCache;
@@ -599,6 +596,10 @@ public class SpongeWorldManager implements WorldManager {
         final net.minecraft.resources.ResourceKey<Level> registryKey = SpongeWorldManager.createRegistryKey(Objects.requireNonNull(key, "key"));
         final net.minecraft.resources.ResourceKey<Level> movedRegistryKey = SpongeWorldManager.createRegistryKey(Objects.requireNonNull(movedKey, "movedKey"));
 
+        if (key.equals(movedKey)) {
+            return CompletableFuture.completedFuture(false);
+        }
+
         if (Level.OVERWORLD.equals(registryKey)) {
             return CompletableFuture.completedFuture(false);
         }
@@ -644,13 +645,6 @@ public class SpongeWorldManager implements WorldManager {
             } catch (final IOException e) {
                 throw new CompletionException(e);
             }
-
-            try {
-                SpongeWorldManager.renameWorldKey(movedDirectory.resolve("level.dat"), key, movedKey);
-                SpongeWorldManager.renameWorldKey(movedDirectory.resolve("level.dat_old"), key, movedKey);
-            } catch (final IOException e) {
-                throw new CompletionException(e);
-            }
         }).thenApplyAsync($ -> {
             try {
                 this.server().dataPackManager().move(this.findPack(key), key, movedKey);
@@ -658,35 +652,21 @@ public class SpongeWorldManager implements WorldManager {
                 throw new CompletionException(e);
             }
 
+            // The stems loaded during this start are written back into the root level.dat on
+            // every save. Removing the old stem and saving the root level data here keeps the
+            // old key from coming back as an empty world on the next start.
+            final Registry<LevelStem> levelStemRegistry = SpongeCommon.vanillaRegistry(Registries.LEVEL_STEM);
+            final net.minecraft.resources.ResourceKey<LevelStem> levelStemKey = Registries.levelToLevelStem(SpongeWorldManager.createRegistryKey(key));
+            if (levelStemRegistry.containsKey(levelStemKey)) {
+                ((MappedRegistryBridge<LevelStem>) levelStemRegistry).bridge$forceRemoveValue(levelStemKey);
+            }
+
+            final LevelStorageSource.LevelStorageAccess storageSource = ((MinecraftServerAccessor) this.server).accessor$storageSource();
+            final PrimaryLevelData levelData = (PrimaryLevelData) this.server.getWorldData();
+            storageSource.saveDataTag(this.server.registryAccess(), levelData, null);
+
             return true;
         }, SpongeCommon.server());
-    }
-
-    /**
-     * Rewrites the dimension key stored in a world's level data when the world is renamed.
-     *
-     * <p>The map at {@code Data.WorldGenSettings.dimensions} is keyed by the world's level stem key.
-     * Sponge builds the level stem view from those keys when the world data is loaded, so leaving the
-     * old key behind leaves the renamed world with data that no longer matches its new key.</p>
-     */
-    private static void renameWorldKey(final Path levelDataFile, final ResourceKey oldKey, final ResourceKey newKey) throws IOException {
-        if (Files.notExists(levelDataFile)) {
-            return;
-        }
-
-        final CompoundTag root = NbtIo.readCompressed(levelDataFile, NbtAccounter.unlimitedHeap());
-        final CompoundTag dimensions = root.getCompound("Data").getCompound("WorldGenSettings").getCompound("dimensions");
-        final String oldKeyString = oldKey.asString();
-        final String newKeyString = newKey.asString();
-
-        if (!dimensions.contains(oldKeyString) || dimensions.contains(newKeyString)) {
-            return;
-        }
-
-        dimensions.put(newKeyString, dimensions.get(oldKeyString));
-        dimensions.remove(oldKeyString);
-
-        NbtIo.writeCompressed(root, levelDataFile);
     }
 
     @Override
