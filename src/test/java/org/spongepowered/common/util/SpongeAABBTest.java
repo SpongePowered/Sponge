@@ -152,6 +152,24 @@ final class SpongeAABBTest {
     }
 
     @Test
+    void testRayParallelToBoxFace() {
+        final AABB box = new SpongeAABB(Vector3d.ZERO, new Vector3d(2, 2, 2));
+        Assertions.assertEquals(new Tuple<>(new Vector3d(0, 0, 1), Vector3d.UNIT_Y.negate()),
+            box.intersects(new Vector3d(0, -1, 1), Vector3d.UNIT_Y).orElseThrow());
+        Assertions.assertEquals(new Tuple<>(new Vector3d(2, 2, 1), Vector3d.UNIT_Y),
+            box.intersects(new Vector3d(2, 1, 1), Vector3d.UNIT_Y).orElseThrow());
+        Assertions.assertEquals(new Tuple<>(new Vector3d(0, 2, 0), Vector3d.UNIT_Z.negate()),
+            box.intersects(new Vector3d(0, 2, -1), new Vector3d(0, -0.0, 1)).orElseThrow());
+        Assertions.assertTrue(box.intersects(new Vector3d(-1, 0, 1), Vector3d.UNIT_Y).isEmpty());
+    }
+
+    @Test
+    void testStationaryRay() {
+        final AABB box = new SpongeAABB(Vector3d.ZERO, new Vector3d(2, 2, 2));
+        Assertions.assertTrue(box.intersects(new Vector3d(1, 1, 1), Vector3d.ZERO).isEmpty());
+    }
+
+    @Test
     void testOffsetCoordinates() {
         final AABB aabb1 = new SpongeAABB(new Vector3d(1, 2, 3), new Vector3d(7, 10, 13));
         final AABB aabb2 = new SpongeAABB(new Vector3d(11, 0, 4), new Vector3d(17, 8, 14));

@@ -388,7 +388,11 @@ public abstract class LevelChunkMixin_API extends ChunkAccess implements WorldCh
 
     @Override
     public int highestYAt(final int x, final int z) {
-        return this.getOrCreateHeightmapUnprimed((Heightmap.Types) (Object) HeightTypes.WORLD_SURFACE.get()).getHighestTaken(x, z);
+        // The heightmap stores columns relative to the chunk origin (0-15), while the volume API
+        // works in world coordinates, the same coordinates block(int, int, int) uses.
+        final Vector3i min = this.min();
+        return this.getOrCreateHeightmapUnprimed((Heightmap.Types) (Object) HeightTypes.WORLD_SURFACE.get())
+            .getHighestTaken(x - min.x(), z - min.z());
     }
 
     @Override
