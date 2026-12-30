@@ -148,28 +148,26 @@ public abstract class EntityMixin_API implements org.spongepowered.api.entity.En
             double z = location.z();
             float yaw = (float) rotation.y();
             float pitch = (float) rotation.x();
-            final Set<RelativeMovement> flags = EnumSet.noneOf(RelativeMovement.class);
             if (relativePositions.contains(RelativePositions.X)) {
-                flags.add(RelativeMovement.X);
                 x += this.shadow$getX();
             }
             if (relativePositions.contains(RelativePositions.Y)) {
-                flags.add(RelativeMovement.Y);
                 y += this.shadow$getY();
             }
             if (relativePositions.contains(RelativePositions.Z)) {
-                flags.add(RelativeMovement.Z);
                 z += this.shadow$getZ();
             }
             if (relativePositions.contains(RelativePositions.YAW)) {
-                flags.add(RelativeMovement.Y_ROT);
                 yaw += (float) this.rotation().y();
             }
             if (relativePositions.contains(RelativePositions.PITCH)) {
-                flags.add(RelativeMovement.X_ROT);
                 pitch += (float) this.rotation().x();
             }
-            return ((ServerPlayer) (Object) this).teleportTo((ServerLevel) location.world(), x, y, z, flags, yaw, pitch);
+            // Resolve the relative values before teleporting. Sponge's six-argument teleportTo is
+            // overwritten to fire MoveEntityEvent and RotateEntityEvent; the vanilla overload with
+            // the RelativeMovement set bypasses those events.
+            ((ServerPlayer) (Object) this).teleportTo((ServerLevel) location.world(), x, y, z, yaw, pitch);
+            return true;
         }
         return this.setLocationAndRotation(location, rotation);
     }

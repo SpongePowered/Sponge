@@ -28,17 +28,22 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.api.entity.Entity;
+import org.spongepowered.api.event.entity.MoveEntityEvent;
 import org.spongepowered.api.util.RelativePositions;
 import org.spongepowered.api.world.server.ServerLocation;
 import org.spongepowered.api.world.server.ServerWorld;
 import org.spongepowered.common.test.gametest.GameTest;
 import org.spongepowered.common.test.gametest.GameTestGroup;
+import org.spongepowered.common.test.gametest.SpongeGameTests;
 import org.spongepowered.math.vector.Vector3d;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 
 /**
  * Covers the relative overload of
@@ -110,6 +115,51 @@ public final class EntityLocationAndRotationGameTests {
         helper.assertTrue(result, "setLocationAndRotation returned false for a non-player entity");
         EntityLocationAndRotationGameTests.assertClose(helper, "position", target.position(), entity.position());
         EntityLocationAndRotationGameTests.assertClose(helper, "rotation", rotation, entity.rotation());
+        helper.succeed();
+    }
+
+    @GameTest(maxTicks = 20)
+    void relativeTeleportFiresMoveEntityEventForPlayer(final GameTestHelper helper) {
+        final ServerLevel level = helper.getLevel();
+        final ServerPlayer minecraftPlayer = helper.makeMockServerPlayerInLevel();
+        final org.spongepowered.api.entity.living.player.server.ServerPlayer player =
+                (org.spongepowered.api.entity.living.player.server.ServerPlayer) (Object) minecraftPlayer;
+        final ServerWorld world = (ServerWorld) (Object) level;
+        final List<MoveEntityEvent> events = new ArrayList<>();
+        SpongeGameTests.listen(MoveEntityEvent.class, events::add);
+
+        final ServerLocation origin = ServerLocation.of(world, player.position());
+        final boolean moved = player.setLocationAndRotation(origin, new Vector3d(0.0, 5.0, 0.0),
+                EnumSet.of(RelativePositions.YAW));
+
+        helper.assertTrue(moved, "The relative rotation was rejected");
+        helper.assertTrue(events.stream().anyMatch(event -> event.entity().uniqueId().equals(player.uniqueId())),
+                "No MoveEntityEvent was fired for the ServerPlayer");
+        helper.succeed();
+    }
+
+    @GameTest(maxTicks = 20)
+    void teleportFiresMoveEntityEventForPig(final GameTestHelper helper) {
+        final ServerLevel level = helper.getLevel();
+        final Pig pig = EntityType.PIG.create(level);
+        helper.assertTrue(pig != null, "Could not create a pig");
+        final Vec3 spawn = helper.absoluteVec(new Vec3(0.5, 1.0, 0.5));
+        pig.moveTo(spawn.x, spawn.y, spawn.z, 0.0F, 0.0F);
+        helper.assertTrue(level.addFreshEntity(pig), "Could not add the pig to the level");
+
+        final Entity pigEntity = (Entity) (Object) pig;
+        final ServerWorld world = (ServerWorld) (Object) level;
+        final List<MoveEntityEvent> events = new ArrayList<>();
+        SpongeGameTests.listen(MoveEntityEvent.class, events::add);
+        final Vector3d before = pigEntity.position();
+
+        final boolean moved = pigEntity.setLocationAndRotation(
+                ServerLocation.of(world, new Vector3d(before.x() + 2.0, before.y(), before.z())),
+                Vector3d.ZERO, EnumSet.of(RelativePositions.X));
+
+        helper.assertTrue(moved, "The pig's move was rejected");
+        helper.assertTrue(events.stream().anyMatch(event -> event.entity().uniqueId().equals(pigEntity.uniqueId())),
+                "No MoveEntityEvent was fired for the pig");
         helper.succeed();
     }
 
