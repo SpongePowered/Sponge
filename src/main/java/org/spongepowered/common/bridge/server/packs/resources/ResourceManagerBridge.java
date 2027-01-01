@@ -24,11 +24,12 @@
  */
 package org.spongepowered.common.bridge.server.packs.resources;
 
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.common.tag.SpongePluginTags;
 
 public interface ResourceManagerBridge {
 
     void bridge$pluginProvidedTags(SpongePluginTags pluginTags);
 
-    SpongePluginTags bridge$pluginProvidedTags();
+    @Nullable SpongePluginTags bridge$pluginProvidedTags();
 }
