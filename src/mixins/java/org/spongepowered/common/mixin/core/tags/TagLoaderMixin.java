@@ -69,7 +69,14 @@ public abstract class TagLoaderMixin<T> implements TagLoaderBridge<T> {
     @SuppressWarnings({"unchecked", "rawtypes"})
     @Inject(method = "load", at = @At("TAIL"))
     private void impl$onLoad(final ResourceManager $$0, final CallbackInfoReturnable<Map<ResourceLocation, List<TagLoader.EntryWithSource>>> cir) {
-        final SpongePluginTags tags = ((ResourceManagerBridge) $$0).bridge$pluginProvidedTags();
+        // Only the server's resource manager has plugin tags.
+        // Mods can load tags from their own resource manager.
+        final @Nullable SpongePluginTags tags = $$0 instanceof final ResourceManagerBridge bridge
+            ? bridge.bridge$pluginProvidedTags()
+            : null;
+        if (tags == null) {
+            return;
+        }
         tags.get(this.impl$registryType).ifPresent(m -> {
             this.impl$modifiers = (Map) m;
             m.forEach((tagKey, modifiers) -> {
