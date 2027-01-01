@@ -24,6 +24,7 @@
  */
 package org.spongepowered.common.bridge.server.packs.resources;
 
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.common.service.server.SpongeServerScopedServiceProvider;
 import org.spongepowered.common.tag.SpongePluginTags;
 
@@ -33,7 +34,7 @@ public interface ResourceManagerBridge {
 
     void bridge$services(SpongeServerScopedServiceProvider services);
 
-    SpongePluginTags bridge$pluginProvidedTags();
+    @Nullable SpongePluginTags bridge$pluginProvidedTags();
 
     SpongeServerScopedServiceProvider bridge$services();
 }

@@ -26,6 +26,7 @@
     "commands.CommandsMixin",
     "commands.CommandSourceMixin",
     "commands.CommandSourceStackMixin",
+    "commands.Commands_1Mixin",
     "commands.arguments.DimensionArgumentMixin",
     "commands.arguments.selector.EntitySelectorParserMixin",
     "commands.execution.tasks.ExecuteCommandMixin",
