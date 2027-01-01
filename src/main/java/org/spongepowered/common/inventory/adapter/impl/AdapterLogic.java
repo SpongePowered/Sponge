@@ -158,6 +158,7 @@ public abstract class AdapterLogic {
             final SlotTransaction trans = new SlotTransaction((Slot) lens.getAdapter(fabric, null), oldSnap,
                     ItemStackSnapshot.empty());
             result.transaction(trans);
+            fabric.fabric$markDirty();
             return result.build();
         }
 
