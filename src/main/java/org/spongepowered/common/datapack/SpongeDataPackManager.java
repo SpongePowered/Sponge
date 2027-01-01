@@ -247,7 +247,7 @@ public final class SpongeDataPackManager implements DataPackManager {
         final Path fileFrom = this.packFile(packImpl, Objects.requireNonNull(from, "from"));
         final Path fileto = this.packFile(packImplTo, Objects.requireNonNull(to, "to"));
         Files.createDirectories(fileto.getParent());
-        Files.copy(fileFrom, fileto, StandardCopyOption.REPLACE_EXISTING);
+        Files.move(fileFrom, fileto, StandardCopyOption.REPLACE_EXISTING);
     }
 
 
