@@ -35,7 +35,10 @@ import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.minecraft.commands.CommandBox;
+import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.SuggestionBox;
 import net.minecraft.commands.arguments.BooleanArgument;
 import net.minecraft.commands.arguments.DoubleArgument;
 import net.minecraft.commands.arguments.FloatArgument;
@@ -46,8 +49,13 @@ import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.commands.suggestions.AskServer;
 import net.minecraft.commands.suggestions.CustomSuggestion;
 import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.server.permissions.PermissionProviderCheck;
+import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.spongepowered.common.bridge.commands.CommandSourceStackBridge;
 
 import java.util.function.Predicate;
 
@@ -55,15 +63,45 @@ import java.util.function.Predicate;
  * Turns the tree Sponge resolved for one player into what the commands packet
  * can carry: serializable argument types, serializable suggestions and
  * requirements the packet knows how to read. The tree only holds what the
- * player may use, so every requirement passes.
+ * player may use, so a requirement only says if the command is restricted.
  */
 public final class ClientCommandTreeConverter extends CommandBox.NodeConverter<CommandSourceStack, SuggestionContext> {
 
     private static final Command<SuggestionContext> EXECUTABLE = context -> 0;
 
+    private final CommandSourceStack noPermissionSource = ClientCommandTreeConverter.createNoPermissionSource();
+
     @Override
     protected Predicate<SuggestionContext> convert(final Predicate<CommandSourceStack> requirement) {
-        return PermissionProviderCheck.ALWAYS_PASS.cast();
+        return this.isRestricted(requirement)
+            ? Commands.hasPermission(SuggestionBox.RESTRICTED_COMMAND_CHECK)
+            : PermissionProviderCheck.ALWAYS_PASS.cast();
+    }
+
+    private boolean isRestricted(final Predicate<CommandSourceStack> requirement) {
+        try {
+            return !requirement.test(this.noPermissionSource);
+        } catch (final RuntimeException e) {
+            // The source has no server here, and a mod's requirement may need one.
+            // We can't tell if the command is restricted, so we send it as a normal one.
+            return false;
+        }
+    }
+
+    private static CommandSourceStack createNoPermissionSource() {
+        final CommandSourceStack source = new CommandSourceStack(
+            CommandSource.NULL,
+            Vec3.ZERO,
+            Vec2.ZERO,
+            null,
+            PermissionSet.NO_PERMISSIONS,
+            CommonComponents.EMPTY,
+            null
+        );
+        // The source takes the permissions of the player we build the tree for.
+        // Nothing would be restricted for an operator then.
+        ((CommandSourceStackBridge) source).bridge$setFallbackPermissions(PermissionSet.NO_PERMISSIONS);
+        return source;
     }
 
     @Override
