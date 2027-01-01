@@ -35,6 +35,8 @@ import org.spongepowered.api.data.persistence.DataView;
 import org.spongepowered.common.util.Preconditions;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -412,7 +414,38 @@ public class MemoryDataView extends SpongeDataView {
 
     @Override
     public int hashCode() {
-        return Objects.hash(this.map, this.currentPath());
+        int mapHash = 0;
+        for (final Map.Entry<String, Object> entry : this.map.entrySet()) {
+            mapHash += entry.getKey().hashCode() ^ MemoryDataView.valueHash(entry.getValue());
+        }
+        return Objects.hash(mapHash, this.currentPath());
+    }
+
+    private static int valueHash(final @Nullable Object value) {
+        if (value instanceof final List<?> list) {
+            int hash = 1;
+            for (final Object element : list) {
+                hash = 31 * hash + MemoryDataView.valueHash(element);
+            }
+            return hash;
+        }
+        return value != null && value.getClass().isArray() ? Arrays.deepHashCode(new Object[] {value}) : Objects.hashCode(value);
+    }
+
+    private static boolean valuesEqual(final @Nullable Object first, final @Nullable Object second) {
+        if (first instanceof final List<?> left && second instanceof final List<?> right) {
+            if (left.size() != right.size()) {
+                return false;
+            }
+            final Iterator<?> other = right.iterator();
+            for (final Object element : left) {
+                if (!MemoryDataView.valuesEqual(element, other.next())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return Objects.deepEquals(first, second);
     }
 
     @Override
@@ -425,8 +458,15 @@ public class MemoryDataView extends SpongeDataView {
         }
         final MemoryDataView other = (MemoryDataView) obj;
 
-        return Objects.equals(this.map.entrySet(), other.map.entrySet())
-                && Objects.equals(this.currentPath(), other.currentPath());
+        if (this.map.size() != other.map.size() || !this.currentPath().equals(other.currentPath())) {
+            return false;
+        }
+        for (final Map.Entry<String, Object> entry : this.map.entrySet()) {
+            if (!MemoryDataView.valuesEqual(entry.getValue(), other.map.get(entry.getKey()))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override
