@@ -29,6 +29,7 @@ import net.minecraftforge.forgespi.language.IModFileInfo;
 import net.minecraftforge.forgespi.language.IModInfo;
 import org.apache.maven.artifact.versioning.InvalidVersionSpecificationException;
 import org.apache.maven.artifact.versioning.VersionRange;
+import org.spongepowered.common.applaunch.plugin.PluginPlatform;
 import org.spongepowered.plugin.metadata.PluginMetadata;
 import org.spongepowered.plugin.metadata.builtin.InheritableMetadata;
 import org.spongepowered.plugin.metadata.builtin.StandardPluginMetadata;
@@ -80,12 +81,16 @@ public final class PluginMetadataConverter {
         }
 
         for (final IModInfo.ModVersion dependency : info.getDependencies()) {
-            builder.addDependency(new PluginDependency(
-                dependency.getModId(),
-                dependency.getVersionRange(),
-                PluginMetadataConverter.orderingToLoad(dependency.getOrdering()),
-                !dependency.isMandatory()
-            ));
+            try {
+                builder.addDependency(new PluginDependency(
+                    dependency.getModId(),
+                    dependency.getVersionRange(),
+                    PluginMetadataConverter.orderingToLoad(dependency.getOrdering()),
+                    !dependency.isMandatory()
+                ));
+            } catch (final Exception e) {
+                PluginPlatform.LOGGER.warn("Cannot convert dependency {} from mod {}.", dependency.getModId(), info.getModId(), e);
+            }
         }
 
         return StandardPluginMetadata.builder()
