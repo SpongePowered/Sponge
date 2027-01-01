@@ -34,6 +34,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -50,6 +51,7 @@ import org.spongepowered.api.entity.EntitySnapshot;
 import org.spongepowered.api.entity.EntityType;
 import org.spongepowered.api.entity.living.player.Player;
 import org.spongepowered.api.util.AABB;
+import org.spongepowered.api.util.RelativePositions;
 import org.spongepowered.api.util.Transform;
 import org.spongepowered.api.world.World;
 import org.spongepowered.api.world.server.ServerLocation;
@@ -135,6 +137,39 @@ public abstract class EntityMixin_API implements org.spongepowered.api.entity.En
     @Override
     public boolean setLocation(final ServerLocation location) {
         return ((EntityBridge) this).bridge$setLocation(Objects.requireNonNull(location, "The location was null!"));
+    }
+
+    @Override
+    public boolean setLocationAndRotation(final ServerLocation location, final Vector3d rotation,
+            final EnumSet<RelativePositions> relativePositions) {
+        if ((Object) this instanceof ServerPlayer) {
+            double x = location.x();
+            double y = location.y();
+            double z = location.z();
+            float yaw = (float) rotation.y();
+            float pitch = (float) rotation.x();
+            if (relativePositions.contains(RelativePositions.X)) {
+                x += this.shadow$getX();
+            }
+            if (relativePositions.contains(RelativePositions.Y)) {
+                y += this.shadow$getY();
+            }
+            if (relativePositions.contains(RelativePositions.Z)) {
+                z += this.shadow$getZ();
+            }
+            if (relativePositions.contains(RelativePositions.YAW)) {
+                yaw += (float) this.rotation().y();
+            }
+            if (relativePositions.contains(RelativePositions.PITCH)) {
+                pitch += (float) this.rotation().x();
+            }
+            // Resolve the relative values before teleporting. Sponge's six-argument teleportTo is
+            // overwritten to fire MoveEntityEvent and RotateEntityEvent; the vanilla overload with
+            // the RelativeMovement set bypasses those events.
+            ((ServerPlayer) (Object) this).teleportTo((ServerLevel) location.world(), x, y, z, yaw, pitch);
+            return true;
+        }
+        return this.setLocationAndRotation(location, rotation);
     }
 
     @Override
