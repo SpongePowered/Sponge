@@ -24,10 +24,12 @@
  */
 package org.spongepowered.common.adventure;
 
+import com.google.gson.JsonElement;
 import com.mojang.brigadier.Message;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.codecs.PrimitiveCodec;
 import io.netty.util.AttributeKey;
 import net.kyori.adventure.audience.Audience;
@@ -57,6 +59,7 @@ import net.kyori.adventure.text.format.Style;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
+import net.kyori.adventure.text.serializer.gson.GsonDataComponentValue;
 import net.kyori.adventure.translation.GlobalTranslator;
 import net.kyori.adventure.util.Codec;
 import net.kyori.adventure.util.TriState;
@@ -86,6 +89,7 @@ import net.minecraft.network.chat.contents.ScoreContents;
 import net.minecraft.network.chat.contents.SelectorContents;
 import net.minecraft.network.chat.contents.StorageDataSource;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerBossEvent;
@@ -732,11 +736,37 @@ public final class SpongeAdventure {
         final DataComponentPatch.Builder builder = DataComponentPatch.builder();
         componentMap.forEach((key, value) -> {
             final DataComponentType type = BuiltInRegistries.DATA_COMPONENT_TYPE.get(SpongeAdventure.asVanilla(key));
-            if (type != null && value instanceof SpongeDataComponentValue dcv) {
+            if (type == null) {
+                return;
+            }
+            if (value instanceof SpongeDataComponentValue dcv) {
                 builder.set(type, dcv.value.orElse(null));
+            } else if (value instanceof DataComponentValue.Removed) {
+                builder.remove(type);
+            } else if (value instanceof GsonDataComponentValue gson) {
+                final DataResult<?> result = type.codec().parse(SpongeAdventure.componentCodecOps(), gson.element());
+                if (result.result().isPresent()) {
+                    builder.set(type, result.result().get());
+                } else {
+                    SpongeCommon.logger().warn(
+                        "Could not decode the data component '{}' of an item hover event: {}",
+                        key,
+                        result.error().map(partial -> partial.message()).orElse("unknown error")
+                    );
+                }
             }
         });
         return builder.build();
+    }
+
+    private static DynamicOps<JsonElement> componentCodecOps() {
+        try {
+            return RegistryOps.create(JsonOps.INSTANCE, SpongeCommon.vanillaRegistryAccess());
+        } catch (final RuntimeException e) {
+            // SpongeCommon does not have a server yet (for example during early resource loading). Components that do not
+            // reference a registry can still decode with plain JSON ops.
+            return JsonOps.INSTANCE;
+        }
     }
 
     public static Map<Key, DataComponentValue> asAdventure(final DataComponentPatch components) {
