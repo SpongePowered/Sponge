@@ -221,6 +221,24 @@ public final class CommandGameTests {
         helper.succeed();
     }
 
+    /** Redirecting siblings of a parameter with custom suggestions still reach the client in the command tree. */
+    @GameTest(maxTicks = 1)
+    void redirectedSiblingsReachClient(final GameTestHelper helper) {
+        CommandGameTests.registerRedirected();
+        final ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        try {
+            final JsonObject commands = CommandGameTests.clientBox(helper, player).dumpReport().getAsJsonObject().getAsJsonObject("children");
+            helper.assertTrue(commands != null && commands.has(CommandGameTests.REDIRECTED),
+                "The command with redirected siblings was not sent to the client: " + commands);
+            final JsonObject subcommands = commands.getAsJsonObject(CommandGameTests.REDIRECTED).getAsJsonObject("children");
+            helper.assertTrue(subcommands.has("flag"), "The optional-flag subcommand was not sent to the client: " + subcommands);
+            helper.assertTrue(subcommands.has("consume"), "The consume-all subcommand was not sent to the client: " + subcommands);
+        } finally {
+            helper.getLevel().getServer().getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
     /**
      * Which parameters are sent with their choices and which leave the client to ask, for each way a parameter
      * with choices is built and each place it can sit in a command.
@@ -554,6 +572,31 @@ public final class CommandGameTests {
             .filter(argument -> "literal".equals(CommandGameTests.suggestionKind(argument)))
             .flatMap(argument -> argument.getAsJsonObject("custom_suggestion").getAsJsonArray("values").asList().stream())
             .map(JsonElement::getAsString).sorted().toList().toString();
+    }
+
+    private static final String REDIRECTED = "gametestredirected";
+    private static boolean redirectedRegistered;
+
+    /** Subcommands whose redirecting arguments sit beside a parameter that asks the server for suggestions. */
+    private static void registerRedirected() {
+        if (CommandGameTests.redirectedRegistered) {
+            return;
+        }
+        CommandGameTests.redirectedRegistered = true;
+        final Parameter.Value<String> target = Parameter.remainingJoinedStrings().key("target").completer((context, input) -> List.of()).build();
+        final Parameter.Value<String> toggle = Parameter.string().key("toggle").optional().build();
+        final Parameter.Value<String> first = Parameter.string().key("first").completer((context, input) -> List.of()).build();
+        final Parameter.Value<String> rest = Parameter.string().key("rest").consumeAllRemaining().build();
+
+        final Command.Parameterized command = Command.builder()
+            .addChild(Command.builder().addParameter(target).addFlag(Flag.builder().alias("toggle").setParameter(toggle).build())
+                .executor(context -> CommandResult.success()).build(), "flag")
+            .addChild(Command.builder().addParameter(Parameter.firstOf(first, rest))
+                .executor(context -> CommandResult.success()).build(), "consume")
+            .build();
+        final CommandRegistrar<Command.Parameterized> registrar = Sponge.server().commandManager().registrar(Command.Parameterized.class).orElseThrow();
+        final PluginContainer plugin = Sponge.pluginManager().plugin("sponge_gametest").orElseThrow();
+        registrar.register(plugin, command, CommandGameTests.REDIRECTED);
     }
 
     private static final String CHOICES = "gametestchoices";
