@@ -70,6 +70,12 @@ public final class PhaseTrackerCategory {
                                                               + "with generating the stack traces constantly.")
     public boolean generateStackTracePerPhase = false;
 
+    @Setting("log-phase-switches")
+    @Comment("If 'true', every phase the phase tracker enters is logged along with its source. \n"
+             + "Every entity, block and player tick enters a phase, so only enable this \n"
+             + "while debugging. The -Dsponge.tracker.enablePhaseLogging JVM flag turns it on as well.")
+    public boolean logPhaseSwitches = false;
+
     @Setting("maximum-printed-runaway-counts")
     @Comment("If verbose is not enabled, this restricts the amount of \n"
                                                                + "runaway phase state printouts, usually happens on a server \n"
