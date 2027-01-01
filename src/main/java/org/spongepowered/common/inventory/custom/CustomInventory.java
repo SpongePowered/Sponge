@@ -50,7 +50,7 @@ public class CustomInventory implements Container, CarriedBridge {
 
     private final PluginContainer plugin;
     private final @Nullable UUID identity;
-    private final List<Inventory> inventories;
+    final List<Inventory> inventories;
 
     private int size;
     private Carrier carrier;

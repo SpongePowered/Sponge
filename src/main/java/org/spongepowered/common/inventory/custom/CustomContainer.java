@@ -29,7 +29,9 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import org.spongepowered.api.item.inventory.ContainerType;
+import org.spongepowered.api.item.inventory.Inventory;
 import org.spongepowered.common.bridge.world.inventory.container.TrackedMenuBridge;
+import org.spongepowered.common.inventory.adapter.InventoryAdapter;
 
 public class CustomContainer extends AbstractContainerMenu {
 
@@ -53,6 +55,16 @@ public class CustomContainer extends AbstractContainerMenu {
         }
 
         ((TrackedMenuBridge) inventory).bridge$trackContainerMenu(this);
+        // Changes made directly to the inventories this menu is built from must reach it too
+        for (final Inventory backing : inventory.inventories) {
+            for (final Inventory slot : backing.slots()) {
+                for (final Object source : ((InventoryAdapter) slot).inventoryAdapter$getFabric().fabric$allInventories()) {
+                    if (source instanceof final TrackedMenuBridge tracked) {
+                        tracked.bridge$trackContainerMenu(this);
+                    }
+                }
+            }
+        }
     }
 
     @Override

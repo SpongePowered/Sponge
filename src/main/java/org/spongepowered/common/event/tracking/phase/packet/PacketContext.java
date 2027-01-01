@@ -25,9 +25,11 @@
 package org.spongepowered.common.event.tracking.phase.packet;
 
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.data.type.HandType;
 import org.spongepowered.api.entity.living.player.server.ServerPlayer;
+import org.spongepowered.api.item.inventory.Container;
 import org.spongepowered.api.item.inventory.ItemStack;
 import org.spongepowered.api.item.inventory.ItemStackSnapshot;
 import org.spongepowered.common.event.tracking.PhaseContext;
@@ -37,7 +39,11 @@ import org.spongepowered.common.event.tracking.context.transaction.ResultingTran
 import org.spongepowered.common.event.tracking.context.transaction.TransactionalCaptureSupplier;
 import org.spongepowered.common.event.tracking.context.transaction.effect.ProcessingSideEffect;
 import org.spongepowered.common.event.tracking.context.transaction.inventory.PlayerInventoryTransaction;
+import org.spongepowered.common.event.tracking.phase.block.BlockPhase;
 import org.spongepowered.common.util.PrettyPrinter;
+
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 @SuppressWarnings("unchecked")
 public class PacketContext<P extends PacketContext<P>> extends PhaseContext<P> {
@@ -48,6 +54,7 @@ public class PacketContext<P extends PacketContext<P>> extends PhaseContext<P> {
     private ItemStackSnapshot itemUsedSnapshot = ItemStackSnapshot.empty();
     private @Nullable HandType handUsed;
     private boolean interactItemChanged;
+    private @Nullable Set<AbstractContainerMenu> modifiedContainers;
 
     protected PacketContext(final PacketState<P> state, final PhaseTracker tracker) {
         super(state, tracker);
@@ -127,6 +134,20 @@ public class PacketContext<P extends PacketContext<P>> extends PhaseContext<P> {
     }
 
     @Override
+    public boolean captureModifiedContainer(final AbstractContainerMenu container) {
+        // The packet player's own menu is captured by the click transaction
+        final net.minecraft.server.level.ServerPlayer viewer = (net.minecraft.server.level.ServerPlayer) ((Container) container).viewer();
+        if (this.packetPlayer == null || viewer == null || viewer == this.packetPlayer || viewer.containerMenu != container) {
+            return false;
+        }
+        if (this.modifiedContainers == null) {
+            this.modifiedContainers = new LinkedHashSet<>();
+        }
+        this.modifiedContainers.add(container);
+        return true;
+    }
+
+    @Override
     public void close() {
         // Make sure to call any broadcast changes to capture any inventory transactions
         // for events
@@ -140,6 +161,22 @@ public class PacketContext<P extends PacketContext<P>> extends PhaseContext<P> {
             }
         }
         super.close();
+
+        // Sync other viewers only after events fired and cancelled changes were rolled back
+        final Set<AbstractContainerMenu> containers = this.modifiedContainers;
+        this.modifiedContainers = null;
+        if (containers == null) {
+            return;
+        }
+        try (final PhaseContext<?> context = BlockPhase.State.RESTORING_BLOCKS.createPhaseContext(PhaseTracker.getInstance())) {
+            context.buildAndSwitch();
+            for (final AbstractContainerMenu container : containers) {
+                // The viewer may have closed it since
+                if (((net.minecraft.server.level.ServerPlayer) ((Container) container).viewer()).containerMenu == container) {
+                    container.broadcastChanges();
+                }
+            }
+        }
     }
 
     @Override
