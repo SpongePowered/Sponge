@@ -125,7 +125,7 @@ public record SpongeSuggestionTreeResolver(
             // meaning thenRun(...) does not run, which is how displaying the suggestions works...
             //
             // Because we don't control the client, we have to work around it here.
-            if (builder instanceof RequiredArgumentBuilder r && r.getSuggestionsProvider() == Constants.Command.ASK_SERVER && CommandUtil.checkForCustomSuggestions(rootSuggestion)) {
+            if (builder instanceof RequiredArgumentBuilder r && CommandUtil.asksServer(r.getSuggestionsProvider()) && CommandUtil.checkForCustomSuggestions(rootSuggestion)) {
                 r.suggests(null);
             }
 
@@ -143,13 +143,7 @@ public record SpongeSuggestionTreeResolver(
                     this.playerNodes.put(commandNode, children);
                 }
 
-                // If the current root suggestion has already got a custom suggestion and this node has a custom suggestion,
-                // we need to swap it out.
-                if (commandNode instanceof ArgumentCommandNode<CommandSourceStack, ?> argNode && CommandUtil.checkForCustomSuggestions(rootSuggestion)) {
-                    rootSuggestion.addChild(SpongeSuggestionTreeResolver.cloneArgumentWithoutSuggestions(argNode));
-                } else {
-                    rootSuggestion.addChild(suggestion);
-                }
+                rootSuggestion.addChild(suggestion);
                 this.commandToSuggestion.put(commandNode, suggestion);
             }
 
