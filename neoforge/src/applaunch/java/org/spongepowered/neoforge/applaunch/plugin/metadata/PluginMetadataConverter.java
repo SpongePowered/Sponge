@@ -29,6 +29,7 @@ import net.neoforged.neoforgespi.language.IModFileInfo;
 import net.neoforged.neoforgespi.language.IModInfo;
 import org.apache.maven.artifact.versioning.InvalidVersionSpecificationException;
 import org.apache.maven.artifact.versioning.VersionRange;
+import org.spongepowered.common.applaunch.plugin.PluginPlatform;
 import org.spongepowered.plugin.metadata.PluginMetadata;
 import org.spongepowered.plugin.metadata.builtin.InheritableMetadata;
 import org.spongepowered.plugin.metadata.builtin.StandardPluginMetadata;
@@ -81,25 +82,29 @@ public final class PluginMetadataConverter {
         }
 
         for (final IModInfo.ModVersion dependency : info.getDependencies()) {
-            switch (dependency.getType()) {
-                case REQUIRED:
-                case OPTIONAL:
-                    builder.addDependency(new PluginDependency(
-                        dependency.getModId(),
-                        dependency.getVersionRange(),
-                        PluginMetadataConverter.orderingToLoad(dependency.getOrdering()),
-                        dependency.getType() == IModInfo.DependencyType.OPTIONAL
-                    ));
-                    break;
-                case INCOMPATIBLE:
-                case DISCOURAGED:
-                    builder.addConflict(new PluginConflict(
-                        dependency.getModId(),
-                        dependency.getVersionRange(),
-                        dependency.getType() == IModInfo.DependencyType.INCOMPATIBLE,
-                        dependency.getReason()
-                    ));
-                    break;
+            try {
+                switch (dependency.getType()) {
+                    case REQUIRED:
+                    case OPTIONAL:
+                        builder.addDependency(new PluginDependency(
+                            dependency.getModId(),
+                            dependency.getVersionRange(),
+                            PluginMetadataConverter.orderingToLoad(dependency.getOrdering()),
+                            dependency.getType() == IModInfo.DependencyType.OPTIONAL
+                        ));
+                        break;
+                    case INCOMPATIBLE:
+                    case DISCOURAGED:
+                        builder.addConflict(new PluginConflict(
+                            dependency.getModId(),
+                            dependency.getVersionRange(),
+                            dependency.getType() == IModInfo.DependencyType.INCOMPATIBLE,
+                            dependency.getReason()
+                        ));
+                        break;
+                }
+            } catch (final Exception e) {
+                PluginPlatform.LOGGER.warn("Cannot convert dependency {} from mod {}.", dependency.getModId(), info.getModId(), e);
             }
         }
 
