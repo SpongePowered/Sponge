@@ -35,8 +35,6 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.material.FluidState;
 import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.spongepowered.api.block.BlockSnapshot;
@@ -92,12 +90,6 @@ import java.util.function.Supplier;
 @SuppressWarnings({"unchecked", "rawtypes"})
 public final class TrackingUtil {
 
-    public static final Marker ENTITY_TICK = MarkerManager.getMarker("ENTITY TICK");
-    public static final Marker BLOCK_ENTITY_TICK = MarkerManager.getMarker("TILE ENTITY TICK");
-    public static final Marker PLAYER_TICK = MarkerManager.getMarker("PLAYER TICK");
-    public static final Marker BLOCK_TICK = MarkerManager.getMarker("BLOCK TICK");
-    public static final Marker FLUID_TICK = MarkerManager.getMarker("FLUID TICK");
-
     public static final int WIDTH = 40;
 
     public static void tickEntity(final net.minecraft.world.entity.Entity entity, final Runnable tick) {
@@ -115,7 +107,6 @@ public final class TrackingUtil {
                 ctb.tracker$getCreatorUUID().ifPresent(context::creator);
             }
             context.buildAndSwitch();
-            PhaseTracker.LOGGER.trace(TrackingUtil.ENTITY_TICK, () -> "Wrapping Entity Tick: " + entity.toString());
             tick.run();
             if (ShouldFire.MOVE_ENTITY_EVENT) {
                 SpongeCommonEventFactory.callNaturalMoveEntityEvent(entity);
@@ -152,8 +143,6 @@ public final class TrackingUtil {
 
             // Finally, switch the context now that we have the owner and notifier
             phaseContext.buildAndSwitch();
-
-            PhaseTracker.LOGGER.trace(TrackingUtil.BLOCK_ENTITY_TICK, () -> "Wrapping Entity Tick: " + blockEntity);
             tick.run();
 
             // If we know the viewers force broadcast now to associate the inventory change with its blockentity
@@ -196,7 +185,6 @@ public final class TrackingUtil {
 
         try (final PhaseContext<@NonNull ?> context = phaseContext) {
             context.buildAndSwitch();
-            PhaseTracker.LOGGER.trace(TrackingUtil.BLOCK_TICK, () -> "Wrapping Block Tick: " + block.toString());
             tick.run();
         } catch (final Exception | NoClassDefFoundError e) {
             PhasePrinter.printExceptionFromPhase(phaseTracker.stack, e, phaseContext);
@@ -231,7 +219,6 @@ public final class TrackingUtil {
 
         try (final PhaseContext<?> context = phaseContext) {
             context.buildAndSwitch();
-            PhaseTracker.LOGGER.trace(TrackingUtil.FLUID_TICK, () -> "Wrapping Fluid Tick: " + fluidState.toString());
             tick.run();
         } catch (final Exception | NoClassDefFoundError e) {
             PhasePrinter.printExceptionFromPhase(phaseTracker.stack, e, phaseContext);
@@ -272,7 +259,6 @@ public final class TrackingUtil {
         // Now actually switch to the new phase
         try (final PhaseContext<@NonNull ?> context = phaseContext) {
             context.buildAndSwitch();
-            PhaseTracker.LOGGER.trace(TrackingUtil.BLOCK_TICK, "Wrapping Random Block Tick: {}", state);
             tick.run();
         } catch (final Exception | NoClassDefFoundError e) {
             PhasePrinter.printExceptionFromPhase(phaseTracker.stack, e, phaseContext);
@@ -315,7 +301,6 @@ public final class TrackingUtil {
         // Now actually switch to the new phase
         try (final PhaseContext<@NonNull ?> context = phaseContext) {
             context.buildAndSwitch();
-            PhaseTracker.LOGGER.trace(TrackingUtil.FLUID_TICK, () -> "Wrapping Random Fluid Tick: " + state.toString());
             tick.run();
         } catch (final Exception | NoClassDefFoundError e) {
             PhasePrinter.printExceptionFromPhase(phaseTracker.stack, e, phaseContext);
