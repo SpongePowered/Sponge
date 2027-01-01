@@ -38,8 +38,6 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.checkerframework.framework.qual.DefaultQualifier;
@@ -97,7 +95,6 @@ public final class PhaseTracker implements CauseStackManager {
 
     public static final PhaseTracker CLIENT = new PhaseTracker();
     private static final PhaseTracker SERVER = new PhaseTracker();
-    public static final Logger LOGGER = LogManager.getLogger(PhaseTracker.class);
     static final CopyOnWriteArrayList<net.minecraft.world.entity.Entity> ASYNC_CAPTURED_ENTITIES = new CopyOnWriteArrayList<>();
 
     /**
@@ -111,6 +108,9 @@ public final class PhaseTracker implements CauseStackManager {
     }
     private static final Map<Thread, PhaseTracker> SPINOFF_TRACKERS = new MapMaker().weakKeys().concurrencyLevel(8).makeMap();
     private static final boolean DEBUG_CAUSE_FRAMES = Boolean.parseBoolean(System.getProperty("sponge.debugcauseframes", "false"));
+    // The flag also counts as on when it is given without a value.
+    private static final boolean LOG_PHASE_SWITCHES =
+        !"false".equalsIgnoreCase(System.getProperty("sponge.tracker.enablePhaseLogging", "false"));
     private static final String INITIAL_POOL_SIZE_PROPERTY = "sponge.cause.initialFramePoolSize";
     private static final String MAX_POOL_SIZE_PROPERTY = "sponge.cause.maxFramePoolSize";
     private static final int INITIAL_POOL_SIZE;
@@ -523,6 +523,9 @@ public final class PhaseTracker implements CauseStackManager {
 
         if (phaseContext.shouldProvideModifiers()) {
             this.registerPhaseContextProvider(phaseContext);
+        }
+        if (PhaseTracker.LOG_PHASE_SWITCHES || SpongeConfigs.getCommon().get().phaseTracker.logPhaseSwitches) {
+            SpongeCommon.logger().info("Entering phase {} with source {}", state, phaseContext.getSource());
         }
         this.stack.push(state, phaseContext);
     }
